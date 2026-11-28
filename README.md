@@ -187,14 +187,14 @@ def on_group_message(pack, reply):
 
 | 项目 | 规格 |
 | --- | --- |
-| 版本 | 1.0.14 |
+| 版本 | 1.0.16 |
 | 许可证 | Apache-2.0（衍生自 SparkBridge3 的部分同样遵循 Apache-2.0） |
 | 语言 | Python 3.11+ |
 | 框架 | Endstone 0.11+ |
 | 协议 | OneBot v11 / QQ 开放平台 API |
-| 外部依赖 | 零（websockets 已内置） |
+| 外部依赖 | 零（websockets 已内置；头像验证按需可选 Pillow） |
 | 国际化 | 简体中文 / 繁体中文 / 英文 |
-| 测试覆盖 | 37 个测试文件、454 项测试用例 |
+| 测试覆盖 | 43 个测试文件、524 项测试用例 |
 
 ---
 

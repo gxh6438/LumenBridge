@@ -83,7 +83,7 @@ DEFAULT_RULES: list[dict[str, Any]] = [
         "conditions": [],
         "actions": [
             # replyAtText：先真实 @ 进群成员再发文本
-            {"type": "replyAtText", "params": " 欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩"},
+            {"type": "replyAtText", "params": " 欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩"},
         ],
         "block": False,
     },

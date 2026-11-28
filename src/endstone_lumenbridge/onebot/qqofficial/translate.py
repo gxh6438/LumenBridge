@@ -69,6 +69,26 @@ class EventTranslator:
     def __init__(self, adapter: Any) -> None:
         self.ad = adapter
 
+    def _passive_max_seq(self) -> int:
+        """被动回复次数额度：读适配器配置，缺省回退常量。"""
+        try:
+            value = getattr(self.ad, "passive_group_max_seq", None)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+                return value
+        except Exception:
+            pass
+        return PASSIVE_MAX_SEQ_GROUP
+
+    def _passive_window(self) -> float:
+        """被动回复窗口秒数：读适配器配置，缺省回退常量。"""
+        try:
+            value = getattr(self.ad, "passive_group_window", None)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+                return float(value)
+        except Exception:
+            pass
+        return PASSIVE_WINDOW_GROUP
+
     async def on_dispatch(self, msg: dict[str, Any]) -> None:
         event = str(msg.get("t") or "")
         data = msg.get("d") or {}
@@ -491,9 +511,15 @@ class EventTranslator:
             str((seg.get("data") or {}).get("qq") or "") == str(self.ad.app_id)
             for seg in mention_segments(data.get("content"))
         )
-        # 记录被动回复凭据（入池：同一 msg_id 可配递增 msg_seq 回复 5 次）
+        # 记录被动回复凭据（入池：同一 msg_id 可配递增 msg_seq 多次回复；
+        # 额度读适配器配置 passive_group_max_seq/passive_group_window，常量兜底；
+        # author.id 供 take_passive_for_private 单聊借道群 msg_id）
         self.ad.credentials.cache_passive(
-            group_openid, msg_id, PASSIVE_WINDOW_GROUP, PASSIVE_MAX_SEQ_GROUP
+            group_openid,
+            msg_id,
+            float(self._passive_window()),
+            int(self._passive_max_seq()),
+            author_openid=str(author.get("id") or ""),
         )
         # 记录消息归属（delete_msg 撤回管理员场景需按 id 反查群）
         self.ad.remember_msg_scope(msg_id, "group", group_openid)
@@ -512,7 +538,16 @@ class EventTranslator:
             raw_message=content,
             font=0,
             mention_self=mention_self,
-            sender={"user_id": member_openid, "nickname": nickname, "card": ""},
+            sender={
+                "user_id": member_openid,
+                "nickname": nickname,
+                "card": "",
+                # 官方 2026-11 载荷扩展（OneBot v11 非标准，子插件/防冒验证消费）：
+                # openid=用户级 id（跨群通用），avatar=头像 URL，member_nickname=群昵称
+                "openid": str(author.get("id") or ""),
+                "avatar": str(author.get("avatar") or ""),
+                "member_nickname": str(author.get("member_nickname") or ""),
+            },
         )
         self.ad._emit_pack(pack)
 
@@ -548,7 +583,15 @@ class EventTranslator:
             message=message,
             raw_message=content,
             font=0,  # OneBot v11 标准字段：官方事件不提供字体信息
-            sender={"user_id": user_openid, "nickname": nickname, "card": ""},
+            sender={
+                "user_id": user_openid,
+                "nickname": nickname,
+                "card": "",
+                # 官方 2026-11 载荷扩展：单聊 author.id 即用户级 openid
+                "openid": str(author.get("id") or ""),
+                "avatar": str(author.get("avatar") or ""),
+                "member_nickname": "",
+            },
         )
         self.ad._emit_pack(pack)
 

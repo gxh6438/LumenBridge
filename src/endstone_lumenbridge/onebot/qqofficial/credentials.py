@@ -20,8 +20,10 @@ from .constants import (
     PASSIVE_POOL_MAX,
 )
 
-# 被动凭据条目：(msg_id, 过期时间戳, 下一个 msg_seq, 已用次数, 单条最大回复次数)
-PassiveEntry = tuple[str, float, int, int, int]
+# 被动凭据条目：(msg_id, 过期时间戳, 下一个 msg_seq, 已用次数, 单条最大回复次数, 作者 openid)
+# 作者 openid 仅群消息条目携带（author.id）：群 msg_id 可跨用到单聊回复（官方 2026-11-17），
+# take_passive_for_private 按它反查「该用户最近一条群消息 msg_id」。
+PassiveEntry = tuple[str, float, int, int, int, str]
 # 补发栈条目：(kind, target, content, media)
 ActiveItem = tuple[str, str, str, dict[str, Any] | None]
 
@@ -39,7 +41,12 @@ class CredentialsStore:
         self._lock = threading.Lock()
 
     def cache_passive(
-        self, target: str, msg_id: str, window: float, max_seq: int = PASSIVE_MAX_SEQ_GROUP
+        self,
+        target: str,
+        msg_id: str,
+        window: float,
+        max_seq: int = PASSIVE_MAX_SEQ_GROUP,
+        author_openid: str = "",
     ) -> None:
         """被动凭据入池：同一 msg_id 去重，池上限 PASSIVE_POOL_MAX，顺手清理过期项。"""
         if not target or not msg_id:
@@ -51,8 +58,35 @@ class CredentialsStore:
                 for entry in self.passive.get(target, [])
                 if entry[1] > now and entry[0] != msg_id
             ]
-            pool.append((msg_id, now + window, 1, 0, max_seq))
+            pool.append((msg_id, now + window, 1, 0, max_seq, author_openid))
             self.passive[target] = pool[-PASSIVE_POOL_MAX:]
+
+    def take_passive_for_private(self, author_openid: str) -> tuple[str, int] | None:
+        """按作者 openid 反查其最近一条群消息 msg_id，用于单聊被动回复。
+
+        官方 2026-11-17：群消息 msg_id 可跨用到单聊接口（60 分钟内有效）。
+        只扫群池（C2C 池的 target 即作者自身，无需此路径）。
+        """
+        if not author_openid:
+            return None
+        now = time.time()
+        with self._lock:
+            best: PassiveEntry | None = None
+            for pool in self.passive.values():
+                for entry in pool:
+                    if entry[5] == author_openid and entry[1] > now:
+                        if best is None or entry[1] > best[1]:
+                            best = entry
+            if not best or best[2] > best[4]:
+                return None
+            # 在所属池中原子占用一个 seq
+            for target, pool in self.passive.items():
+                for i, entry in enumerate(pool):
+                    if entry is best:
+                        msg_id, expires, next_seq, uses, max_seq, author = entry
+                        pool[i] = (msg_id, expires, next_seq + 1, uses + 1, max_seq, author)
+                        return msg_id, next_seq
+        return None
 
     def take_passive(self, target: str) -> tuple[str, int] | None:
         """从池中取出被动凭据 (msg_id, msg_seq)；无可用凭据返回 None。
@@ -73,8 +107,8 @@ class CredentialsStore:
             fresh = [entry for entry in usable if entry[3] == 0]
             chosen = fresh[-1] if fresh else max(usable, key=lambda e: e[1])
             index = pool.index(chosen)
-            msg_id, expires, next_seq, uses, max_seq = chosen
-            pool[index] = (msg_id, expires, next_seq + 1, uses + 1, max_seq)
+            msg_id, expires, next_seq, uses, max_seq, author = chosen
+            pool[index] = (msg_id, expires, next_seq + 1, uses + 1, max_seq, author)
             self.passive[target] = pool
             return msg_id, next_seq
 
@@ -110,7 +144,7 @@ class CredentialsStore:
             for i, entry in enumerate(pool):
                 if entry[0] == msg_id:
                     if seq + 1 > entry[2]:
-                        pool[i] = (entry[0], entry[1], seq + 1, entry[3], entry[4])
+                        pool[i] = (entry[0], entry[1], seq + 1, entry[3], entry[4], entry[5])
                     break
 
     def cache_event_id(self, target: str, event_id: Any) -> None:

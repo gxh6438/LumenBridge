@@ -326,7 +326,7 @@
             "exact_word": "Exact match a word",
             "contains_word": "Contains a word",
             "starts_with": "Starts with a word",
-            "bind_whitelist": "bind_whitelist<ID>",
+            "bind_whitelist": "bind <ID>",
             "number_cmd": "Number command #123"
         },
         "form": {
@@ -413,7 +413,7 @@
             "keyword_reply": "Keyword reply (simplest)",
             "keyword_reply_params": "Hi there! How can I help?",
             "welcome": "Group welcome (auto @new member)",
-            "welcome_params": " Welcome! Send bind-whitelist <your game ID> to join the server",
+            "welcome_params": " Welcome! Send bind <your game ID> to join the server",
             "leave_notice": "Member left notice",
             "leave_notice_params": "A member has left the group",
             "player_join": "Player joined server",
@@ -472,7 +472,7 @@
         "unbind_failed": "Unbind failed: {error}",
         "load_failed": "Whitelist load failed: {error}",
         "reply": {
-            "already_bound": "You have already bound whitelist: {xbox}",
+            "already_bound": "You have already bound: {xbox}",
             "invalid_format": "Please enter a valid XboxID. Format: {keyword}<your_game_id>",
             "invalid_name": "Player names may only contain letters, digits, spaces, underscores, hyphens and dots (1-32 chars)",
             "xbox_taken": "This XboxID is already bound by someone else",
@@ -483,13 +483,27 @@
             "duplicate_detail": "Duplicate whitelist entry (player is already in the server allowlist)",
             "missing_detail": "This player is not in the server allowlist",
             "bind_success": "Binding successful, you have bound: {xbox}",
-            "not_bound": "You have not bound any whitelist",
+            "not_bound": "You have not bound any account",
             "unbind_in_progress": "Whitelist operation for this player is in progress, please try again later",
             "unbind_failed": "Unbind failed, binding record preserved: {detail}",
             "unbind_failed_modified": "Unbind failed: binding record was modified by another operation, please refresh and retry",
             "unbind_success": "Unbind successful, whitelist removed: {xbox}",
             "left_group_removed": "Member {name} left the group; removed from whitelist automatically ({xbox})",
-            "left_group_remove_failed": "Member {name} left the group, but whitelist removal failed ({xbox}); binding kept, admin action required: {detail}"
+            "left_group_remove_failed": "Member {name} left the group, but whitelist removal failed ({xbox}); binding kept, admin action required: {detail}",
+            "qq_self": "Cannot bind the bot's own QQ number",
+            "qq_taken": "This QQ number is already bound by another member",
+            "qq_bind_need_admin": "Binding with a QQ number requires an admin; ask an admin to send: bind {qq} {xbox}",
+            "qq_bind_verify_pending": "Verifying QQ avatar, please wait…",
+            "qq_bind_verify_failed": "QQ verification failed ({reason}); please check and retry, or contact an admin",
+            "qq_bind_no_pillow": "Self-service QQ binding requires the Pillow image library; ask an admin to bind for you or install pillow on the server",
+            "qq_bind_reason_default_avatar": "QQ number does not exist or uses the default avatar",
+            "qq_bind_reason_mismatch": "avatars do not match",
+            "qq_bind_reason_api_error": "avatar service is temporarily unavailable",
+            "qq_bind_reason_rate_limited": "too many attempts, please retry later",
+            "qq_bind_reason_no_avatar": "avatar information missing",
+            "qq_bind_reason_no_pillow": "Pillow library missing",
+            "unbind_admin_only": "Unbinding others requires admin: unbind <player> or unbind @member",
+            "bind_success_qq": "Binding successful, you have bound: {xbox} (QQ {qq})"
         },
         "log": {
             "parse_error": "whitelist.json parse failed, reset to empty list",
@@ -499,7 +513,8 @@
             "command_exception": "Whitelist command exception: /{cmd} -> {exc}",
             "no_output": "no command output",
             "webui_unbind": "WebUI unbind whitelist: QQ {qq} -> {xbox}",
-            "bind_success": "QQ {user_id} bound whitelist: {xbox}",
+            "bind_success": "QQ {user_id} bound: {xbox}",
+            "qq_bind_rejected": "QQ bind verification rejected: {user_id} -> QQ {qq} ({reason})",
             "unbind_success": "QQ {user_id} unbound whitelist: {xbox}",
             "left_group_removed": "QQ {user_id} left group, automatically removed whitelist: {xbox}",
             "left_group_remove_failed": "QQ {user_id} left group, whitelist removal failed: {xbox} -> {detail}",
@@ -513,7 +528,9 @@
         },
         "domain_qq": "QQ Number Whitelist",
         "domain_official": "OpenID Whitelist",
-        "openid": "OpenID"
+        "openid": "OpenID",
+        "bound_qq": "Bound QQ",
+        "verified": "Verified by"
     },
     "subplugins": {
         "title": "Sub-plugins",
@@ -866,7 +883,7 @@
             "welcome_upgraded": "Built-in welcome rule upgraded to the @-mention version"
         },
         "reply": {
-            "not_bound": "This user has not bound whitelist",
+            "not_bound": "This user has not bound an account",
             "unknown_user": "Unknown user",
             "online_players_count": "Online players: {a}/{b}",
             "online_players_list": "Online players list:",
@@ -882,7 +899,7 @@
             "exec_failed": "Execution failed: command does not exist or server rejected",
             "query_result": "Query result: $xbox",
             "exec_result": "Execution result: $result",
-            "welcome_new": "Welcome new member! Send \"bind_whitelist<your_game_id>\" to join the server"
+            "welcome_new": "Welcome new member! Send \"bind <your_game_id>\" to join the server"
         }
     },
     "subplugin_runtime": {
@@ -1222,7 +1239,7 @@
             "section": "Whitelist Binding",
             "enable": {
                 "label": "Enable whitelist binding",
-                "desc": "Allow QQ users to bind whitelist"
+                "desc": "Allow QQ users to bind game accounts"
             },
             "auto_add": {
                 "label": "Auto add whitelist",
@@ -1243,6 +1260,34 @@
             "remove_on_leave": {
                 "label": "Remove on group leave",
                 "desc": "Remove the player's whitelist entry when the QQ user leaves the group"
+            },
+            "official_qq_bind_enable": {
+                "label": "Enable QQ number binding",
+                "desc": "Allow official bot users to bind a QQ number to their game account (official domain only)"
+            },
+            "official_qq_bind_require_admin": {
+                "label": "Admins only for QQ binding",
+                "desc": "When enabled, regular members cannot self-bind a QQ number; an admin must do it"
+            },
+            "qq_bind_verify_enable": {
+                "label": "Enable avatar verification",
+                "desc": "Compare avatars when self-binding a QQ number (requires Pillow)"
+            },
+            "qq_bind_avatar_threshold": {
+                "label": "Avatar similarity threshold",
+                "desc": "Perceptual-hash Hamming distance threshold, 0-16, lower is stricter (default 6)"
+            },
+            "qq_bind_rate_limit": {
+                "label": "Verification rate limit",
+                "desc": "Max verifications per user per 10 minutes; 0 means unlimited"
+            },
+            "server_names": {
+                "label": "Known server names",
+                "desc": "Comma-separated server names for bind/unbind server selectors"
+            },
+            "multi_server_all_reply": {
+                "label": "Reply per server in all-mode",
+                "desc": "Each instance replies with its own result; disable to reply only for this server"
             }
         },
         "regex_engine": {
@@ -1447,6 +1492,10 @@
                 "label": "Auto-update with hot reload",
                 "desc": "Download and verify new releases automatically, then disable self → install the new wheel → enable the new instance. No server restart needed."
             }
+        },
+        "server_name": {
+            "label": "Server name",
+            "desc": "Instance identity for multi-server deployment (empty = single server); routes 'bind <server> <name>'"
         }
     },
     "pip": {
@@ -1854,7 +1903,9 @@
         "bindkey_expired": "Key expired",
         "bindkey_once_badge": "Shown once",
         "bindkey_warn": "The key is shown only once and cannot be viewed again after closing; issuing a new key immediately destroys the old one.",
-        "bindkey_generate_failed": "Failed to generate bind key"
+        "bindkey_generate_failed": "Failed to generate bind key",
+        "sync_prefix_server_name": "Prefix messages with [server]",
+        "sync_ignore_user_ids": "Ignored sender IDs (comma-separated openid/QQ)"
     },
     "hub": {
         "stop_failed": "Failed to stop adapter {name}: {error}",

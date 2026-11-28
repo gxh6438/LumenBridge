@@ -29,9 +29,18 @@
 |------|------|--------|------|
 | `enable` | bool | `true` | 是否启用白名单功能 |
 | `auto_add` | bool | `true` | 绑定后是否自动执行游戏 `allowlist add`，关闭则只记录 |
-| `bind_keyword` | string | `"绑定白名单"` | 群内触发绑定的关键字 |
-| `unbind_keyword` | string | `"解绑白名单"` | 群内触发解绑的关键字 |
+| `bind_keyword` | string | `"绑定"` | 群内触发绑定的关键字（兼容旧版「绑定白名单」） |
+| `unbind_keyword` | string | `"解绑"` | 群内触发解绑的关键字（兼容旧版「解绑白名单」） |
 | `remove_on_leave` | bool | `true` | 玩家退群时是否自动移除其游戏白名单 |
+| `official_qq_bind_enable` | bool | `false` | 允许官方域「绑定 <QQ号> <玩家名>」（仅 QQ 官方机器人） |
+| `official_qq_bind_require_admin` | bool | `true` | 带 QQ 号绑定仅限管理员；关闭则须过头像验证 |
+| `qq_bind_verify_enable` | bool | `true` | 自助 QQ 号绑定的头像验证（需 Pillow） |
+| `qq_bind_avatar_threshold` | int | `6` | 头像 pHash 汉明距离阈值（0-16） |
+| `qq_bind_rate_limit` | int | `0` | 同一 openid 10 分钟内验证次数上限，0 = 不限 |
+| `server_names` | string | `""` | 已知服名列表（逗号分隔，多服选择器用） |
+| `multi_server_all_reply` | bool | `true` | 全服模式每实例各回一条并带 `[服名]` 前缀；关闭则仅 `server_names` 第一项对应的实例回复，其余静默执行 |
+
+顶层另有 `server_name`（本实例服名，留空 = 单服模式，详见[白名单绑定](whitelist.md#多服支持)）。
 
 详见[白名单绑定](whitelist.md)。
 
@@ -123,12 +132,20 @@
     "debug": false,
     "chat": { "forward_cancelled": "auto" },
     "language": "auto",
+    "server_name": "",
     "whitelist": {
         "enable": true,
         "auto_add": true,
-        "bind_keyword": "绑定白名单",
-        "unbind_keyword": "解绑白名单",
-        "remove_on_leave": true
+        "bind_keyword": "绑定",
+        "unbind_keyword": "解绑",
+        "remove_on_leave": true,
+        "official_qq_bind_enable": false,
+        "official_qq_bind_require_admin": true,
+        "qq_bind_verify_enable": true,
+        "qq_bind_avatar_threshold": 6,
+        "qq_bind_rate_limit": 0,
+        "server_names": "",
+        "multi_server_all_reply": true
     },
     "regex_engine": {
         "enable": true,

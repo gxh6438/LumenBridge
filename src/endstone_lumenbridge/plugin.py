@@ -164,6 +164,15 @@ class LumenBridgePlugin(Plugin):
         """当前生效的语言代码（已规范化）。"""
         return self._language
 
+    @property
+    def server_name(self) -> str:
+        """本实例的服务器标识（多服部署用；空 = 单服模式）。"""
+        try:
+            cm = getattr(self, "config_manager", None)
+            return str(cm.data.get("server_name", "") or "") if cm else ""
+        except Exception:
+            return ""
+
     def _init_i18n(self) -> None:
         """根据配置初始化 i18n 语言；"auto" 时检测 Endstone 服务器语言。"""
         log = self._tee_logger or self.logger

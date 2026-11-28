@@ -121,6 +121,14 @@ class ChatSyncModule:
         if not self._group_allowed(pack):
             return
 
+        # 多服防复读：同群其他桥接 bot 的发言按 ignore_user_ids 过滤
+        ignore_raw = str(conf.get("ignore_user_ids") or "")
+        if ignore_raw:
+            uid = str(pack.get("user_id") or "")
+            ignored = {s.strip() for s in re.split(r"[,，]", ignore_raw) if s.strip()}
+            if uid and uid in ignored:
+                return
+
         sender = pack.get("sender") if isinstance(pack.get("sender"), dict) else {}
         sender_name = (
             sender.get("card") or sender.get("nickname") or str(pack.get("user_id") or "") or ""
@@ -152,6 +160,11 @@ class ChatSyncModule:
         line = replace_placeholders(
             conf.get("chat_to_server_format", "[群聊] %s: %s"), sender_name, content
         )
+        # 多服：开启前缀时游戏内显示 [服名] 群聊（server_name 空则无前缀）
+        if conf.get("prefix_server_name"):
+            server_name = str(getattr(self.plugin, "server_name", "") or "")
+            if server_name:
+                line = f"[{server_name}] {line}"
 
         def broadcast() -> None:
             self.plugin.server.broadcast_message(
@@ -185,6 +198,11 @@ class ChatSyncModule:
             if not sync.get(enable_key, True):
                 continue
             line = replace_placeholders(sync.get(fmt_key, fallback), *args)
+            # 多服：开启前缀时 QQ 侧显示 [服名]（server_name 空则无前缀）
+            if sync.get("prefix_server_name"):
+                server_name = str(getattr(self.plugin, "server_name", "") or "")
+                if server_name:
+                    line = f"[{server_name}] {line}"
             # 单个目标发送失败只记日志，不中断其余适配器/群的广播
             if groups:
                 for gid in groups:

@@ -51,6 +51,10 @@ def _default_sync() -> dict[str, Any]:
         "server_start_format": "[服务器] 已启动",
         "server_stop_format": "[服务器] 已关闭",
         "max_message_length": 256,
+        # 多服：转发到 QQ 时加 [服名] 前缀（server_name 非空才有意义）
+        "prefix_server_name": False,
+        # 过滤来源用户（openid/QQ号，逗号分隔）：用于忽略同群其他桥接 bot
+        "ignore_user_ids": "",
     }
 
 
@@ -87,6 +91,10 @@ DEFAULT_ADAPTERS: list[dict[str, Any]] = [
         # 1<<0 频道变更 / 1<<1 频道成员 / 1<<3 语音房 / 1<<9 私域频道消息 /
         # 1<<10 表情表态 / 1<<24 群成员进退群 / 1<<26 互动 / 1<<27 审核 / 1<<28 论坛
         "extra_intents": 0,
+        # 被动回复额度（官方 2026-11-17：群聊 60min/50 次，管理员身份）；
+        # 非管理员身份官方仍限 5 次，超限由主动补发栈兜底
+        "passive_group_max_seq": 50,
+        "passive_group_window": 3540.0,
         "bot_qq": 0,
         "admin_qq": [],
         # QQ 官方适配器此处填 group_openid（逗号分隔字符串）
@@ -170,6 +178,16 @@ def _validate_adapter(adapter: dict[str, Any]) -> None:
     if isinstance(intents, bool) or not isinstance(intents, int) \
             or not 0 <= intents <= (1 << 31) - 1:
         raise ConnectionValidationError("adapter.extra_intents 必须是 0 至 2^31-1 之间的整数")
+
+    # qqofficial 专属：被动回复额度（2026-11-17 规则：群聊 60min/50 次，管理员身份）。
+    # 次数与窗口可调（默认留余量防边界失效）；非管理员身份官方仍限 5 次，超限由补发栈兜底
+    max_seq = _get("passive_group_max_seq", 50)
+    if isinstance(max_seq, bool) or not isinstance(max_seq, int) or not 1 <= max_seq <= 200:
+        raise ConnectionValidationError("adapter.passive_group_max_seq 必须是 1 至 200 之间的整数")
+    window = _get("passive_group_window", 3540.0)
+    if isinstance(window, bool) or not isinstance(window, (int, float)) \
+            or not 60.0 <= float(window) <= 3600.0:
+        raise ConnectionValidationError("adapter.passive_group_window 必须是 60 至 3600 之间的秒数")
 
     name = str(_get("name", "")).strip()
     if not name or len(name) > 64:

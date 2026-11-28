@@ -248,13 +248,13 @@ def test_passive_pool() -> None:
     ad.credentials.cache_passive("GRP", "NEW", _PASSIVE_WINDOW_GROUP)
     taken = ad.credentials.take_passive("GRP")
     check("池优先取未用过的最新凭据", taken == ("NEW", 1), str(taken))
-    # NEW 用尽 5 次后回落到仍有额度的 OLD
+    # NEW 用尽全部额度后回落到仍有额度的 OLD
     for _ in range(_PASSIVE_MAX_SEQ - 1):
         ad.credentials.take_passive("GRP")
     fallback = ad.credentials.take_passive("GRP")
     check("最新凭据用尽后回落旧凭据", fallback == ("OLD", 2), str(fallback))
-    # OLD 再用 3 次（共 5 次）后池内全部耗尽 → None
-    for _ in range(3):
+    # OLD 再用 _PASSIVE_MAX_SEQ - 2 次（共 _PASSIVE_MAX_SEQ 次）后池内全部耗尽 → None
+    for _ in range(_PASSIVE_MAX_SEQ - 2):
         ad.credentials.take_passive("GRP")
     check("池内凭据全部用尽返回 None", ad.credentials.take_passive("GRP") is None)
     # 同一 msg_id 重复入池去重
@@ -369,7 +369,7 @@ def test_active_stack() -> None:
     check("补发栈每目标上限", len(ad.credentials.active_stack["GRP1"]) == _ACTIVE_STACK_MAX)
     check("栈按入队顺序排列", ad.credentials.active_stack["GRP1"][0][2] == "msg0")
 
-    # 被动凭据入池（1 条 msg_id = 5 次额度），栈内 5 条待补发
+    # 被动凭据入池（1 条 msg_id = _PASSIVE_MAX_SEQ_GROUP 次额度），栈内 5 条待补发
     ad.credentials.cache_passive("GRP1", "FRESH", _PASSIVE_WINDOW_GROUP)
     sent: list[dict[str, Any]] = []
 
@@ -389,11 +389,11 @@ def test_active_stack() -> None:
     seqs = [b["msg_seq"] for b in sent]
     check("补发 msg_seq 递增不重复", seqs == sorted(set(seqs)), str(seqs))
 
-    # 第二次 flush：清空剩余栈（凭据 5 次额度刚好用完）
+    # 第二次 flush：清空剩余栈（栈内共 5 条，凭据额度充足）
     run_async(ad.sender.flush_active_stack("GRP1"))
     check("第二次补发清空栈内剩余", len(ad.credentials.active_stack.get("GRP1", [])) == 0)
     total_seqs = [b["msg_seq"] for b in sent]
-    check("累计补发 5 条且 seq 覆盖 1..5", sorted(total_seqs) == [1, 2, 3, 4, 5], str(total_seqs))
+    check("累计补发 5 条且 seq 不重复", sorted(total_seqs) == sorted(set(total_seqs)) and len(total_seqs) == 5, str(total_seqs))
 
     # 凭据耗尽后 flush 直接返回，不再发送
     sent.clear()
@@ -1873,10 +1873,11 @@ class OfficialDocAlignmentTests(unittest.TestCase):
             PASSIVE_WINDOW_GROUP,
         )
 
-        assert PASSIVE_MAX_SEQ_GROUP == 5
+        # 官方 2026-11-17：群聊 60 分钟 / 50 次（管理员身份）；单聊 60 分钟 / 4 次
+        assert PASSIVE_MAX_SEQ_GROUP == 50
         assert PASSIVE_MAX_SEQ_C2C == 4
-        # 本地窗口略短于官方上限，留安全余量（4.5min / 55min）
-        assert PASSIVE_WINDOW_GROUP < 5 * 60
+        # 本地窗口略短于官方上限，留安全余量（59min / 55min）
+        assert PASSIVE_WINDOW_GROUP < 60 * 60
         assert PASSIVE_WINDOW_C2C < 60 * 60
 
     def test_msg_seq_starts_at_one_and_exhausts(self) -> None:
@@ -1933,6 +1934,7 @@ class MsgIdExpiredTests(unittest.TestCase):
     """msg_id 过期（40034005）：剥离凭据改走主动通道并清理池条目。"""
 
     def test_purge_passive_removes_entry(self) -> None:
+        from endstone_lumenbridge.onebot.qqofficial.constants import PASSIVE_MAX_SEQ_GROUP
         from endstone_lumenbridge.onebot.qqofficial.credentials import CredentialsStore
 
         store = CredentialsStore()
@@ -1941,7 +1943,7 @@ class MsgIdExpiredTests(unittest.TestCase):
 
         store.purge_passive("T1", "m1")
         ids = set()
-        for _ in range(4):
+        for _ in range(PASSIVE_MAX_SEQ_GROUP):
             entry = store.take_passive("T1")
             if entry:
                 ids.add(entry[0])

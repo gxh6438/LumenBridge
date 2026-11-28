@@ -2161,7 +2161,7 @@ const RULE_PATTERN_PRESETS = [
   { labelKey: "rules.pattern_presets.exact_word", value: "^关键词$" },
   { labelKey: "rules.pattern_presets.contains_word", value: "关键词" },
   { labelKey: "rules.pattern_presets.starts_with", value: "^你好" },
-  { labelKey: "rules.pattern_presets.bind_whitelist", value: "^绑定白名单(.+)$" },
+  { labelKey: "rules.pattern_presets.bind_whitelist", value: "^绑定(.+)$" },
   { labelKey: "rules.pattern_presets.number_cmd", value: "^#(\\d+)$" },
 ];
 /* 完整规则模板：选择后自动填入整条规则（触发方式/关键词/条件/动作），
@@ -3314,9 +3314,9 @@ async function loadWhitelist() {
     const data = Array.isArray(rawData) ? rawData : [];
     const tbody = document.querySelector("#wl-table tbody");
     tbody.innerHTML = data.length
-      ? data.map((b) => `<tr><td>${esc(b.qid)}</td><td>${esc(b.xbox)}</td>
+      ? data.map((b) => `<tr><td>${esc(b.qid)}</td><td>${esc(b.xbox)}</td><td>${esc(b.qq || "")}</td><td>${esc(b.verified || "")}</td>
           <td><button class="btn small danger wl-unbind-btn" data-qid="${esc(b.qid)}">${esc(t("whitelist.unbind_button"))}</button></td></tr>`).join("")
-      : `<tr><td colspan="3" style="color:var(--muted)">${esc(t("whitelist.empty"))}</td></tr>`;
+      : `<tr><td colspan="5" style="color:var(--muted)">${esc(t("whitelist.empty"))}</td></tr>`;
     api("GET", "/api/whitelist/domains").then(({ data: meta }) => _renderWhitelistDomainSwitch(meta)).catch(() => _renderWhitelistDomainSwitch(null));
   } catch (e) { toast(t("whitelist.load_failed", { error: e.message }), true); }
 }

@@ -132,12 +132,14 @@ OFFICIAL_BLACKLIST_PAGE_LIMIT = 34
 # 黑名单/移除接口单次最多操作 20 个 openid（官方限制），超出自动分批
 OFFICIAL_BATCH_OP_LIMIT = 20
 
-# 被动回复窗口与每条消息可回复次数（官方 2026-06 文档「消息收发概述」）：
-#   群聊：5 分钟内最多回复 5 次；单聊：60 分钟内最多回复 4 次（2026-01-10 起）。
+# 被动回复窗口与每条消息可回复次数（官方 2026-11-17 规则）：
+#   群聊：60 分钟内最多回复 50 次（机器人是群主/管理员身份时）；
+#   单聊：60 分钟内最多回复 4 次（2026-01-10 起）。
+# 群聊非管理员身份官方仍限 5 次：超限发送会失败，由发送重试/主动补发栈兜底。
 # 各留时间余量避免边界失效。
-PASSIVE_WINDOW_GROUP = 4.5 * 60.0
+PASSIVE_WINDOW_GROUP = 59.0 * 60.0
 PASSIVE_WINDOW_C2C = 55.0 * 60.0
-PASSIVE_MAX_SEQ_GROUP = 5
+PASSIVE_MAX_SEQ_GROUP = 50
 PASSIVE_MAX_SEQ_C2C = 4
 # 被动凭据池（借鉴 Gensokyo 懒池）：每目标保留的 msg_id 条目上限
 PASSIVE_POOL_MAX = 8

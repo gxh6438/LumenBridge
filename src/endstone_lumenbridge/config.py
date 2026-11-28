@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import threading
 import urllib.parse
@@ -29,12 +30,27 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # "auto" = 启动时自动检测 Endstone 服务器语言
     "language": "auto",
 
+    # 多服部署：本实例的服务器标识（同一群多实例时「绑定 <服名> 名字」按它路由）。
+    # 留空 = 单服模式，行为与旧版完全一致。字符集不含空格（保证命令分词）。
+    "server_name": "",
+
     "whitelist": {
         "enable": True,
         "auto_add": True,
-        "bind_keyword": "绑定白名单",
-        "unbind_keyword": "解绑白名单",
+        "bind_keyword": "绑定",
+        "unbind_keyword": "解绑",
         "remove_on_leave": True,
+        # QQ 号绑定：仅 QQ 官方域生效（个人号域的 user_id 本身就是 QQ 号）
+        "official_qq_bind_enable": False,
+        "official_qq_bind_require_admin": True,
+        "qq_bind_verify_enable": True,
+        "qq_bind_avatar_threshold": 6,   # 头像 pHash 汉明距离阈值（0-16，越小越严）
+        "qq_bind_rate_limit": 0,         # 同一 openid 10 分钟内验证次数上限，0=不限
+        # 多服：已知服名列表（逗号分隔，供「绑定/解绑 <服名> 名字」识别选择器）
+        "server_names": "",
+        # all 模式回执：True=每实例各回一条（带服名前缀）；
+        # False=仅 server_names 第一项对应实例回复，其余静默执行
+        "multi_server_all_reply": True,
     },
 
     "regex_engine": {
@@ -165,6 +181,40 @@ def _validate_effective_config(config: dict[str, Any]) -> None:
     _require_range("marketplace.max_download_bytes", config["marketplace"]["max_download_bytes"], 1024 * 1024, 128 * 1024 * 1024)
     _require_range("marketplace.check_interval_seconds", config["marketplace"]["check_interval_seconds"], 60, 7 * 86400, "秒")
     _require_range("updates.timeout", config["updates"]["timeout"], 5, 120, "秒")
+    _require_range(
+        "whitelist.qq_bind_avatar_threshold",
+        config["whitelist"]["qq_bind_avatar_threshold"],
+        0,
+        16,
+    )
+    _require_range(
+        "whitelist.qq_bind_rate_limit",
+        config["whitelist"]["qq_bind_rate_limit"],
+        0,
+        1000,
+    )
+    # 失败关闭：允许自助带 QQ 号绑定时必须保留头像验证，禁止「自绑 + 免验证」
+    if (
+        not config["whitelist"]["official_qq_bind_require_admin"]
+        and not config["whitelist"]["qq_bind_verify_enable"]
+    ):
+        raise ConfigValidationError(
+            "whitelist.official_qq_bind_require_admin=false 时必须启用 "
+            "whitelist.qq_bind_verify_enable"
+        )
+    # 多服标识：不含空格、长度受限（参与命令分词，空格会破坏选择器解析）；
+    # 字符集按 v3.0 冻结方案：字母/数字/下划线/连字符/中文
+    _SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fa5]{1,32}$")
+    for key in ("server_name",):
+        value = str(config.get(key) or "")
+        if value and not _SERVER_NAME_RE.match(value):
+            raise ConfigValidationError(f"{key} 只能为 1-32 位字母/数字/下划线/连字符（不含空格）")
+    for item in str(config["whitelist"]["server_names"] or "").replace("，", ",").split(","):
+        item = item.strip()
+        if item and not _SERVER_NAME_RE.match(item):
+            raise ConfigValidationError(
+                f"whitelist.server_names 含非法服名 {item!r}：1-32 位字母/数字/下划线/连字符"
+            )
 
     _require_http_url("background.api_url", config["background"]["api_url"])
     _require_http_url("pip.index_url", config["pip"]["index_url"])

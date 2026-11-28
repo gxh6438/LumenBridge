@@ -40,7 +40,7 @@ Lagrange / LLOneBot 配置方式类似，保证有一个正向 WebSocket 端口�
 | 操作 | 方式 |
 |------|------|
 | 查看连接状态 | WebUI 总览页，或游戏内 `/lumen status` |
-| 绑定白名单 | 群内发送 `绑定白名单<XboxID>`，详见[白名单](../guide/whitelist.md) |
+| 绑定 | 群内发送 `绑定<XboxID>`，详见[白名单](../guide/whitelist.md) |
 | 查服 | 群内发送 `查服`（内置正则规则） |
 | 安装子插件 | WebUI 插件市场页，详见[插件市场](../guide/marketplace.md) |
 | 调整消息格式 | 连接配置卡片中的「群服互通」设置，详见[适配器配置](../guide/adapters.md#群服互通-sync-配置) |

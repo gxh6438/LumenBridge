@@ -326,7 +326,7 @@
             "exact_word": "精确匹配某词",
             "contains_word": "包含某词",
             "starts_with": "以某词开头",
-            "bind_whitelist": "绑定白名单<ID>",
+            "bind_whitelist": "绑定<ID>",
             "number_cmd": "数字指令 #123"
         },
         "form": {
@@ -413,7 +413,7 @@
             "keyword_reply": "关键词回复（最简单）",
             "keyword_reply_params": "你好呀！有什么可以帮你？",
             "welcome": "入群欢迎（自动 @ 新成员）",
-            "welcome_params": " 欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩",
+            "welcome_params": " 欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩",
             "leave_notice": "退群通知",
             "leave_notice_params": "有成员退出了群聊",
             "player_join": "玩家进服播报",
@@ -472,7 +472,7 @@
         "unbind_failed": "解绑失败: {error}",
         "load_failed": "白名单加载失败: {error}",
         "reply": {
-            "already_bound": "你已绑定白名单：{xbox}",
+            "already_bound": "你已绑定：{xbox}",
             "invalid_format": "请输入正确的XboxID，格式：{keyword}<你的游戏ID>",
             "invalid_name": "玩家名只能包含字母、数字、空格、下划线、连字符和点号（长度 1-32）",
             "xbox_taken": "该XboxID已被其他人绑定",
@@ -483,13 +483,27 @@
             "duplicate_detail": "重复的白名单（该玩家已在服务器白名单中）",
             "missing_detail": "该玩家不在服务器白名单中",
             "bind_success": "绑定成功，你已绑定：{xbox}",
-            "not_bound": "你未绑定任何白名单",
+            "not_bound": "你未绑定任何账号",
             "unbind_in_progress": "该玩家的白名单操作正在进行，请稍后再试",
             "unbind_failed": "解绑失败，绑定记录已保留：{detail}",
             "unbind_failed_modified": "解绑失败：绑定记录已被其他操作修改，请刷新后重试",
             "unbind_success": "解绑成功，已移除白名单：{xbox}",
             "left_group_removed": "群员 {name} 退出群聊，已自动从白名单移除（{xbox}）",
-            "left_group_remove_failed": "群员 {name} 已退出群聊，但白名单移除失败（{xbox}），绑定记录已保留，请管理员处理：{detail}"
+            "left_group_remove_failed": "群员 {name} 已退出群聊，但白名单移除失败（{xbox}），绑定记录已保留，请管理员处理：{detail}",
+            "qq_self": "不能绑定机器人自身的 QQ 号",
+            "qq_taken": "该 QQ 号已被其他成员绑定",
+            "qq_bind_need_admin": "带 QQ 号绑定需管理员代绑，请管理员发送：绑定 {qq} {xbox}",
+            "qq_bind_verify_pending": "正在核对 QQ 号头像，请稍候…",
+            "qq_bind_verify_failed": "QQ 号验证未通过（{reason}），请核对后重试或联系管理员",
+            "qq_bind_no_pillow": "自助绑定 QQ 号需要头像比对组件（Pillow），请联系管理员代绑或在服务器安装 pillow 后重试",
+            "qq_bind_reason_default_avatar": "QQ 号不存在或头像为默认头像",
+            "qq_bind_reason_mismatch": "头像不一致",
+            "qq_bind_reason_api_error": "头像服务暂时不可用",
+            "qq_bind_reason_rate_limited": "尝试过于频繁，请稍后再试",
+            "qq_bind_reason_no_avatar": "头像信息缺失",
+            "qq_bind_reason_no_pillow": "缺少 Pillow 组件",
+            "unbind_admin_only": "代解绑仅限管理员：解绑 <玩家名> 或 解绑 @成员",
+            "bind_success_qq": "绑定成功，你已绑定：{xbox}（QQ {qq}）"
         },
         "log": {
             "parse_error": "whitelist.json 解析失败，已重置为空列表",
@@ -499,7 +513,8 @@
             "command_exception": "执行白名单命令异常: /{cmd} -> {exc}",
             "no_output": "无命令输出",
             "webui_unbind": "WebUI 解绑白名单: QQ {qq} -> {xbox}",
-            "bind_success": "QQ {user_id} 绑定白名单: {xbox}",
+            "bind_success": "QQ {user_id} 绑定: {xbox}",
+            "qq_bind_rejected": "QQ 号绑定验证未通过: {user_id} -> QQ {qq}（{reason}）",
             "unbind_success": "QQ {user_id} 解绑白名单: {xbox}",
             "left_group_removed": "QQ {user_id} 退群，自动移除白名单: {xbox}",
             "left_group_remove_failed": "QQ {user_id} 退群白名单移除失败: {xbox} -> {detail}",
@@ -513,7 +528,9 @@
         },
         "domain_qq": "QQ 号白名单",
         "domain_official": "OpenID 白名单",
-        "openid": "OpenID"
+        "openid": "OpenID",
+        "bound_qq": "绑定 QQ 号",
+        "verified": "验证方式"
     },
     "subplugins": {
         "title": "子插件管理",
@@ -866,7 +883,7 @@
             "welcome_upgraded": "内置入群欢迎规则已升级为 @ 新成员版本"
         },
         "reply": {
-            "not_bound": "该用户未绑定白名单",
+            "not_bound": "该用户未绑定",
             "unknown_user": "未知用户",
             "online_players_count": "在线玩家：{a}/{b}",
             "online_players_list": "在线玩家列表：",
@@ -882,7 +899,7 @@
             "exec_failed": "执行失败：命令不存在或服务器拒绝执行",
             "query_result": "查询结果：$xbox",
             "exec_result": "执行结果：$result",
-            "welcome_new": "欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩"
+            "welcome_new": "欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩"
         }
     },
     "subplugin_runtime": {
@@ -1222,7 +1239,7 @@
             "section": "白名单绑定",
             "enable": {
                 "label": "启用白名单绑定",
-                "desc": "允许 QQ 用户绑定白名单"
+                "desc": "允许 QQ 用户绑定游戏账号"
             },
             "auto_add": {
                 "label": "自动加白名单",
@@ -1243,6 +1260,34 @@
             "remove_on_leave": {
                 "label": "退群自动移除",
                 "desc": "QQ 用户退群时自动移除对应玩家白名单"
+            },
+            "official_qq_bind_enable": {
+                "label": "启用 QQ 号绑定",
+                "desc": "允许官方机器人用户绑定 QQ 号与游戏账号（仅官方域）"
+            },
+            "official_qq_bind_require_admin": {
+                "label": "仅管理员可带 QQ 号绑定",
+                "desc": "开启后普通成员不能自助绑定 QQ 号，需管理员代绑"
+            },
+            "qq_bind_verify_enable": {
+                "label": "启用头像验证",
+                "desc": "自助绑定 QQ 号时比对头像（需安装 Pillow）"
+            },
+            "qq_bind_avatar_threshold": {
+                "label": "头像相似度阈值",
+                "desc": "感知哈希汉明距离阈值，0-16，越小越严格（默认 6）"
+            },
+            "qq_bind_rate_limit": {
+                "label": "验证频率上限",
+                "desc": "同一用户 10 分钟内最多验证次数，0 表示不限"
+            },
+            "server_names": {
+                "label": "已知服名列表",
+                "desc": "逗号分隔的全部服名，供绑定/解绑命令识别服名选择器"
+            },
+            "multi_server_all_reply": {
+                "label": "全服模式逐服回执",
+                "desc": "开启后每实例各回一条执行结果；关闭则仅本服回复"
             }
         },
         "regex_engine": {
@@ -1447,6 +1492,10 @@
                 "label": "自动更新并热重载",
                 "desc": "发现新版本时自动下载校验，并禁用自身→安装新 wheel→启用新实例，无需重启服务器。"
             }
+        },
+        "server_name": {
+            "label": "服务器标识",
+            "desc": "多服部署时本实例的服名（留空=单服模式）；「绑定 <服名> 名字」按它路由"
         }
     },
     "pip": {
@@ -1854,7 +1903,9 @@
         "bindkey_expired": "密钥已失效",
         "bindkey_once_badge": "仅显示一次",
         "bindkey_warn": "密钥仅显示一次，关闭本窗口后无法再次查看；生成新密钥后旧密钥立即失效。",
-        "bindkey_generate_failed": "绑定密钥生成失败"
+        "bindkey_generate_failed": "绑定密钥生成失败",
+        "sync_prefix_server_name": "消息加 [服名] 前缀",
+        "sync_ignore_user_ids": "忽略来源用户（逗号分隔 openid/QQ号）"
     },
     "hub": {
         "stop_failed": "停止适配器 {name} 失败：{error}",

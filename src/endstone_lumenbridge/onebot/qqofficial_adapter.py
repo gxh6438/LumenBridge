@@ -48,6 +48,8 @@ from .qqofficial.constants import (
     OP_INVALID_SESSION,
     OP_RECONNECT,
     OP_RESUME,
+    PASSIVE_MAX_SEQ_GROUP,
+    PASSIVE_WINDOW_GROUP,
     RECONNECT_BASE_DELAY,
     RECONNECT_MAX_DELAY,
     SANDBOX_DOMAIN,
@@ -86,6 +88,8 @@ class QQOfficialAdapter:
         connect_interval: int = DEFAULT_CONNECT_INTERVAL,
         extra_intents: int = 0,
         suppress_connection_log: bool = True,
+        passive_group_max_seq: int = PASSIVE_MAX_SEQ_GROUP,
+        passive_group_window: float = PASSIVE_WINDOW_GROUP,
     ) -> None:
         self.logger = logger
         self.bus = event_bus
@@ -104,6 +108,16 @@ class QQOfficialAdapter:
             self.extra_intents = max(0, int(extra_intents))
         except (TypeError, ValueError):
             self.extra_intents = 0
+        # 被动回复额度（官方 2026-11-17：群聊 60min/50 次，管理员身份）：
+        # 可经适配器配置覆盖；非法值回退常量默认
+        try:
+            self.passive_group_max_seq = max(1, int(passive_group_max_seq))
+        except (TypeError, ValueError):
+            self.passive_group_max_seq = PASSIVE_MAX_SEQ_GROUP
+        try:
+            self.passive_group_window = max(60.0, float(passive_group_window))
+        except (TypeError, ValueError):
+            self.passive_group_window = PASSIVE_WINDOW_GROUP
         # 机器人 QQ 号：官方域 AppID 不是 QQ 号，昵称 / 头像需单独配置 QQ 号
         self.bot_qq = int(bot_qq or 0)
         self.adapter_id = adapter_id
@@ -1335,6 +1349,37 @@ class QQOfficialAdapter:
     def send_pack(self, pack: dict[str, Any]) -> None:
         """OneBot 原始包与官方协议不兼容，忽略并提示。"""
         self.logger.debug(_t("qqofficial.raw_pack_ignored"))
+
+    # ---- OneBot v11 元动作（子插件能力探测用）----
+
+    def get_status(self, callback: Any = None) -> None:
+        """生命周期元动作：官方适配器在线即视为 normal。"""
+        result = {
+            "online": True,
+            "good": self._running if hasattr(self, "_running") else True,
+        }
+        if callback:
+            callback(result)
+
+    def get_version_info(self, callback: Any = None) -> None:
+        """版本元动作：插件版本 + 协议名（官方适配器无独立版本号）。"""
+        from ._version import adapter_version  # 本地轻量取版本
+
+        result = {
+            "app_name": "LumenBridge",
+            "app_version": adapter_version(),
+            "protocol_version": "qqofficial",
+        }
+        if callback:
+            callback(result)
+
+    def can_send_image(self, callback: Any = None) -> None:
+        if callback:
+            callback({"yes": True})
+
+    def can_send_record(self, callback: Any = None) -> None:
+        if callback:
+            callback({"yes": True})
 
     def __getattr__(self, name: str) -> Any:
         """未显式实现的 OneBot 方法统一降级：末参为回调时以 None 通知失败。

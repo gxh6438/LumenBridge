@@ -1,5 +1,33 @@
 # 更新日志
 
+## [1.0.16] - 2026-11-28
+
+### 新增
+
+- **QQ 号绑定（QQ 官方机器人）**：开启 `whitelist.official_qq_bind_enable` 后，官方域支持「绑定 <QQ号> <玩家名>」双参数格式（5-11 位数字 + 空格 + 玩家名，玩家名可含空格）。默认仅机器人管理员可代绑（`official_qq_bind_require_admin: true`）；关闭后普通成员可自助绑定，但必须通过头像验证（需安装 Pillow）：比对消息事件 `author.avatar` 与 `https://q1.qlogo.cn/g?b=qq&nk={QQ号}&s=640` 的感知哈希距离（阈值 `qq_bind_avatar_threshold`，默认 6），QQ 号不存在（默认企鹅头像，sha256 精确识别）、头像不匹配、Pillow 缺失均拒绝并提示原因；同一 QQ 号官方域内唯一；`qq_bind_rate_limit` 限制同一 openid 10 分钟内验证次数（默认 0 = 不限）
+- **多服支持（v1）**：多个独立实例（独立 server 目录、独立 LumenBridge、独立 AppID）互通同一个群。顶层 `server_name` 标识本实例（留空 = 单服模式，行为与旧版完全一致）；`whitelist.server_names` 填全部服名；「绑定 [服名|all] 玩家名」按服路由（指定服名仅匹配实例执行，无选择器/all = 每实例各自执行）；全服回执默认每实例各回一条并带 `[服名]` 前缀，`multi_server_all_reply: false` 时仅 `server_names` 第一项对应实例回复、其余静默执行；适配器 sync 新增 `prefix_server_name`（转发消息加 `[服名]` 前缀，默认关）与 `ignore_user_ids`（过滤同群其他桥接 bot 的发言）
+- **管理员代解绑**：「解绑 <玩家名>」跨域按玩家名解绑、「解绑 @成员」按群成员解绑，可选服名选择器；无参数仍为本人解绑（行为不变）
+- **官方被动回复额度提升**：适配器新配置 `passive_group_max_seq`（默认 50）/ `passive_group_window`（默认 3540s），对齐官方 2026-11-17 新规（群聊 60 分钟 50 次，管理员身份）；非管理员身份官方仍限 5 次，超限由主动补发栈兜底
+- **单聊回复借道群凭据**：官方 2026-11-17 起群消息 msg_id 可跨用到单聊接口；被动凭据池记录作者 openid，单聊无凭据时自动借道该用户最近的群消息 msg_id
+- **@全体成员**：官方域 at 段 `qq=all` 映射官方 `<qqbot-at-everyone />` 文本链（要求机器人是群管理员且每群每天 1 次，失败由通用错误文案兜底）
+- **OneBot 元动作**：官方适配器实现 `get_status` / `get_version_info` / `can_send_image` / `can_send_record`（子插件能力探测不再落入 `__getattr__` 降级）
+- **事件载荷扩展**：官方域群/单聊消息 sender 附带 `openid`（用户级 id，跨群通用）、`avatar`（头像 URL）、`member_nickname`（群昵称），防冒验证与子插件可直接消费
+- **子插件查询 API**：`get_qq_number_by_pack`（按事件包发送者查 QQ 号，自动按域路由）、`get_xbox_by_qq_number`（QQ 号跨域查玩家名）、`get_openid_by_qq`（QQ 号查 openid）
+- **WebUI 白名单表**：新增「绑定 QQ 号」「验证方式」两列（官方域 QQ 号绑定时显示）
+
+### 变更
+
+- **「绑定白名单」改名「绑定」**：默认关键词改为 `绑定` / `解绑`（存量配置与用户输入的「绑定白名单」「解绑白名单」继续可用，长词优先匹配）；三语文案、WebUI 预设、文档同步更新
+- 官方被动回复窗口常量 `PASSIVE_WINDOW_GROUP` 4.5min→59min、`PASSIVE_MAX_SEQ_GROUP` 5→50（对齐官方新规；适配器配置可覆盖）
+
+### 修复
+
+- `_load` 白名单加载丢字段：旧版仅重建 `{qid, xbox}`，任何扩展字段落盘即丢；现白名单式透传 `qq/openid/verified/bound_at`，未知字段丢弃，旧数据零改动照常加载
+- QQ 号绑定验证器并发竞态：`verify_sync` 曾以全局变量交换注入测试桩，并发验证线程会互相覆盖；改为参数传递
+- 多服路由未生效：`绑定 <服名> <玩家名>` 仅剥掉服名选择器但未判断本实例是否为目标服，导致所有实例都执行绑定；现按 `_selector_targets_self` 门控，非目标实例静默忽略
+- 管理员代解绑无法触发：`解绑 <玩家名>` / `解绑 @成员` 因分发处要求整条消息等于关键词而无法进入解绑流程；现改为前缀匹配
+- `get_version_info` 元动作导入路径错误（`.._version` → `._version`），修复后正常返回插件版本 1.0.16
+
 ## [1.0.15] - 2026-10-30
 
 ### 新增

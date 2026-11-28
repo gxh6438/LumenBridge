@@ -59,7 +59,7 @@ def t_config_merge():
     from endstone_lumenbridge.config import DEFAULT_CONFIG, deep_merge
     merged, patched = deep_merge(DEFAULT_CONFIG, {"whitelist": {"enable": False}})
     assert patched and merged["whitelist"]["enable"] is False
-    assert merged["whitelist"]["bind_keyword"] == "绑定白名单"
+    assert merged["whitelist"]["bind_keyword"] == "绑定"
     assert "connection" not in merged and "sync" not in merged
     from endstone_lumenbridge.connections import ConnectionManager
     assert ConnectionManager.is_configured({"ws_type": 0, "target": "ws://x"}) is True

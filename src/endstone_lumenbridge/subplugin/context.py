@@ -947,6 +947,33 @@ class LumenContext:
         entry = wl.get_binding_by_qq(qq, domain)
         return str(entry["xbox"]) if entry else None
 
+    def get_qq_number_by_pack(self, pack: dict[str, Any]) -> str | None:
+        """按事件包发送者查绑定的 QQ 号（自动按域路由）。
+
+        个人号域 user_id 本身就是 QQ 号直接返回；官方域查条目扩展字段 qq
+        （未启用 QQ 号绑定时官方域返回 None）。
+        """
+        wl = getattr(self._plugin, "whitelist_module", None)
+        if wl is None:
+            return None
+        if self.domain_of(pack) == "qq":
+            return str((pack or {}).get("user_id") or "") or None
+        return wl.get_qq_by_openid(str((pack or {}).get("user_id") or ""))
+
+    def get_xbox_by_qq_number(self, qq: int | str) -> str | None:
+        """按 QQ 号跨域查 XboxID：先个人号域（qid=QQ号），再官方域（qq 字段）。"""
+        wl = getattr(self._plugin, "whitelist_module", None)
+        if wl is None:
+            return None
+        return wl.get_xbox_by_qq_number(qq)
+
+    def get_openid_by_qq(self, qq: int | str) -> str | None:
+        """官方域按 QQ 号查 openid（用户级优先，缺省回退成员级）。"""
+        wl = getattr(self._plugin, "whitelist_module", None)
+        if wl is None:
+            return None
+        return wl.get_openid_by_qq(qq)
+
     def call_action(
         self,
         action: str,
