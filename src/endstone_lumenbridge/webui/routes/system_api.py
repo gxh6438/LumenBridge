@@ -178,6 +178,8 @@ class SystemApi(RouteMixin):
             self.close_connection = True
 
     def api_framework_reload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 全服重载 = gateway-global
+            return
         plugin = self.plugin
         err = [""]
 

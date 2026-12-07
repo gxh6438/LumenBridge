@@ -123,7 +123,14 @@
         "qq_avatar_alt": "QQ 头像",
         "conn_type_onebot": "OneBot",
         "conn_type_qqofficial": "QQ官方",
-        "conn_type_astrbot": "AstrBot"
+        "member_version": "成员版本",
+        "member_ip": "成员地址",
+        "member_caps": "能力位",
+        "member_rpc_inflight": "在途 RPC",
+        "member_last_seen": "最近心跳",
+        "member_players_hint": "成员快照仅含数量：{n} 名玩家在线",
+        "member_connected_at": "接入时间",
+        "metric_from_heartbeat": "来自集群心跳（约 10s 粒度）"
     },
     "config": {
         "title": "核心配置",
@@ -137,6 +144,12 @@
         "save_failed": "保存失败: {error}",
         "load_failed": "配置加载失败: {error}",
         "invalid_config": "无效的配置数据",
+        "invalid_config_detail": "无效的配置数据：{error}",
+        "cluster_role_options": {
+            "standalone": "单服模式（默认）",
+            "gateway": "主服务器（Gateway）",
+            "member": "附属服务器（Member）"
+        },
         "config_saved": "保存成功。连接类参数（ws_type/target/token 等）需执行 /lumen reload 或重启后生效",
         "language_section": "语言",
         "language": "界面语言",
@@ -152,6 +165,10 @@
             "auto": "自动（按展示证据判定）",
             "always": "始终转发",
             "never": "取消即不转发"
+        },
+        "official_qq_bind_mode_options": {
+            "avatar": "头像比对直绑（默认）",
+            "manual": "管理员关键词确认"
         },
         "ws_mode_visual": "可视化",
         "ws_mode_forward": "正向 WS",
@@ -326,7 +343,7 @@
             "exact_word": "精确匹配某词",
             "contains_word": "包含某词",
             "starts_with": "以某词开头",
-            "bind_whitelist": "绑定白名单<ID>",
+            "bind_whitelist": "绑定<ID>",
             "number_cmd": "数字指令 #123"
         },
         "form": {
@@ -413,7 +430,7 @@
             "keyword_reply": "关键词回复（最简单）",
             "keyword_reply_params": "你好呀！有什么可以帮你？",
             "welcome": "入群欢迎（自动 @ 新成员）",
-            "welcome_params": " 欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩",
+            "welcome_params": " 欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩",
             "leave_notice": "退群通知",
             "leave_notice_params": "有成员退出了群聊",
             "player_join": "玩家进服播报",
@@ -446,6 +463,7 @@
     },
     "admincmd": {
         "command_word": "/添加管理员",
+        "exec_command_word": "/执行",
         "log": {
             "added": "适配器「{name}」新增管理员：{users}",
             "denied": "非管理员 {user} 尝试使用添加管理员命令（适配器 {name}），已拒绝"
@@ -455,7 +473,9 @@
             "format_hint": "指令格式：{command} @用户 @用户…（在消息中 @ 要添加为管理员的人）",
             "add_success": "已添加 {count} 位管理员：{users}",
             "already_admin": "被 @ 的用户均已是管理员，无需重复添加",
-            "add_failed": "添加失败：{error}"
+            "add_failed": "添加失败：{error}",
+            "exec_usage": "用法：{command} [服名|all] <命令>",
+            "exec_unavailable": "正则引擎不可用，无法执行命令"
         }
     },
     "whitelist": {
@@ -472,7 +492,7 @@
         "unbind_failed": "解绑失败: {error}",
         "load_failed": "白名单加载失败: {error}",
         "reply": {
-            "already_bound": "你已绑定白名单：{xbox}",
+            "already_bound": "你已绑定：{xbox}",
             "invalid_format": "请输入正确的XboxID，格式：{keyword}<你的游戏ID>",
             "invalid_name": "玩家名只能包含字母、数字、空格、下划线、连字符和点号（长度 1-32）",
             "xbox_taken": "该XboxID已被其他人绑定",
@@ -483,13 +503,30 @@
             "duplicate_detail": "重复的白名单（该玩家已在服务器白名单中）",
             "missing_detail": "该玩家不在服务器白名单中",
             "bind_success": "绑定成功，你已绑定：{xbox}",
-            "not_bound": "你未绑定任何白名单",
+            "not_bound": "你未绑定任何账号",
             "unbind_in_progress": "该玩家的白名单操作正在进行，请稍后再试",
             "unbind_failed": "解绑失败，绑定记录已保留：{detail}",
             "unbind_failed_modified": "解绑失败：绑定记录已被其他操作修改，请刷新后重试",
             "unbind_success": "解绑成功，已移除白名单：{xbox}",
             "left_group_removed": "群员 {name} 退出群聊，已自动从白名单移除（{xbox}）",
-            "left_group_remove_failed": "群员 {name} 已退出群聊，但白名单移除失败（{xbox}），绑定记录已保留，请管理员处理：{detail}"
+            "left_group_remove_failed": "群员 {name} 已退出群聊，但白名单移除失败（{xbox}），绑定记录已保留，请管理员处理：{detail}",
+            "qq_self": "不能绑定机器人自身的 QQ 号",
+            "qq_taken": "该 QQ 号已被其他成员绑定",
+            "unbind_admin_only": "代解绑仅限管理员：解绑 <玩家名> 或 解绑 @成员",
+            "bind_success_qq": "绑定成功，你已绑定：{xbox}（QQ {qq}）",
+            "qq_bind_verify_failed": "QQ 号验证未通过（{reason}），请核对后重试或联系管理员",
+            "qq_bind_no_pillow": "自助绑定 QQ 号需要头像比对组件（Pillow），请联系管理员代绑或在服务器安装 pillow 后重试",
+            "qq_bind_reason_default_avatar": "QQ 号不存在或头像为默认头像",
+            "qq_bind_reason_mismatch": "头像不一致",
+            "qq_bind_reason_api_error": "头像服务暂时不可用",
+            "qq_bind_reason_rate_limited": "尝试过于频繁，请稍后再试",
+            "qq_bind_reason_no_avatar": "头像信息缺失",
+            "qq_bind_reason_no_pillow": "缺少 Pillow 组件",
+            "qq_bind_verify_disabled": "带 QQ 号绑定需要头像验证，当前已关闭（qq_bind_verify_enable）",
+            "qq_bind_reason_verify_timeout": "验证请求超时（主服未回执），请稍后重试",
+            "qq_bind_manual_pending": "已收到绑定申请：QQ {qq} → {xbox}。请管理员在 {window} 秒内发送「{keyword} @申请人」确认后生效",
+            "qq_bind_manual_admin_only": "确认绑定仅限机器人管理员",
+            "qq_bind_manual_bad_target": "没有匹配的待确认绑定申请（可能已过期或已被确认）"
         },
         "log": {
             "parse_error": "whitelist.json 解析失败，已重置为空列表",
@@ -499,7 +536,7 @@
             "command_exception": "执行白名单命令异常: /{cmd} -> {exc}",
             "no_output": "无命令输出",
             "webui_unbind": "WebUI 解绑白名单: QQ {qq} -> {xbox}",
-            "bind_success": "QQ {user_id} 绑定白名单: {xbox}",
+            "bind_success": "QQ {user_id} 绑定: {xbox}",
             "unbind_success": "QQ {user_id} 解绑白名单: {xbox}",
             "left_group_removed": "QQ {user_id} 退群，自动移除白名单: {xbox}",
             "left_group_remove_failed": "QQ {user_id} 退群白名单移除失败: {xbox} -> {detail}",
@@ -509,11 +546,14 @@
             "record_not_exist": "记录不存在",
             "record_modified": "绑定记录已被其他操作修改，请刷新后重试",
             "unbind_sync_success": "已解绑并移除白名单：{xbox}",
-            "save_failed": "白名单写盘失败，已回滚内存变更: {path} -> {exc}"
+            "save_failed": "白名单写盘失败，已回滚内存变更: {path} -> {exc}",
+            "qq_bind_rejected": "QQ 号绑定验证未通过: {user_id} -> QQ {qq}（{reason}）"
         },
         "domain_qq": "QQ 号白名单",
         "domain_official": "OpenID 白名单",
-        "openid": "OpenID"
+        "openid": "OpenID",
+        "bound_qq": "绑定 QQ 号",
+        "verified": "验证方式"
     },
     "subplugins": {
         "title": "子插件管理",
@@ -571,6 +611,9 @@
         "install_title": "安装子插件",
         "install_drop_hint": "点击选择或拖入 .zip 子插件安装包",
         "install_drop_desc": "安装包需包含 main.py（可选 lumen.json 清单），最大 64MB",
+        "install_drop_desc_member": "经集群通道中继到「{server}」安装，最大 180KB；更大的安装包请使用 URL 直装",
+        "install_global_too_large": "安装包超过 180KB，无法经集群通道分发到附属服；如需各服一致，请改用 URL 直装或手动复制",
+        "install_remote_zip_too_large": "上传包超过 180KB，无法中继到「{server}」；请改用 URL 直装，或在该服务器本地面板上传",
         "install_url_title": "或从链接安装",
         "install_url_placeholder": "https://example.com/plugin.zip",
         "install_url_button": "下载安装",
@@ -671,7 +714,9 @@
         "es_reload_prompt": "Endstone 插件包已就位。是否立即执行全服热重载（等同 /reload）？\n热重载期间网页将短暂离线，完成后自动刷新。",
         "es_reload_later": "已暂不热重载，稍后可手动重启或热重载",
         "es_reload_failed": "全服热重载启动失败",
-        "es_file_only": "仅支持 .whl / .zip 格式的插件包"
+        "es_file_only": "仅支持 .whl / .zip 格式的插件包",
+        "config_no_config": "该子插件未注册配置表单",
+        "config_file_remote_disabled": "文件项暂不支持远程编辑（请在目标服务器本机操作）"
     },
     "logs": {
         "title": "实时日志",
@@ -681,6 +726,7 @@
         "status_connecting": "正在连接...",
         "status_connected": "实时连接正常",
         "status_load_failed": "历史日志加载失败",
+        "status_member_empty": "「{server}」暂无日志（服务器启动或产生新日志后显示）",
         "status_ok": "实时连接正常",
         "status_reconnecting": "连接中断，正在自动重连...",
         "stream_connected_msg": "日志实时流已连接",
@@ -730,6 +776,8 @@
         "webui_started": "[WebUI] Web 控制面板已启动: {url}",
         "webui_listening_all": "[WebUI] 正在监听所有网络接口 (0.0.0.0)，局域网设备可通过 本机IP:{port} 访问",
         "webui_port_failed": "[WebUI] 端口 {port} 监听失败: {error}",
+        "webui_port_retry": "[WebUI] 端口 {port} 被占用，尝试 {next_port}…",
+        "webui_port_retry_used": "[WebUI] 端口 {requested} 被占用，面板已改用 {actual}",
         "webui_stopped": "[WebUI] Web 控制面板已停止",
         "webui_api_registered": "[WebUI] 已注册插件 API: {method} {path}",
         "webui_config_registered": "[WebUI] 已注册插件配置表单: {name}",
@@ -737,7 +785,7 @@
         "death_fallback": "{player} 死了",
         "command": {
             "description": "LumenBridge 群服互通管理命令",
-            "usage": "/lumen (status|reload|say|plugins|pip|update|password|webui-host)<action: LumenAction> [message: message]",
+            "usage": "/lumen (status|reload|say|plugins|pip|update|password|webui-host|cluster)<action: LumenAction> [message: message]",
             "permission_desc": "允许使用 /lumen 管理命令",
             "status_title": "===== LumenBridge 状态 =====",
             "status_version": "版本: {version}",
@@ -755,6 +803,12 @@
             "state_enabled": "已启用",
             "state_disabled": "未启用",
             "state_not_initialized": "未初始化",
+            "cluster_not_configured": "未配置集群（当前为单服模式）",
+            "cluster_title": "===== LumenBridge 集群（角色：{role}）=====",
+            "cluster_listen": "内部总线监听: {addr}",
+            "cluster_member": " - {name}: {players} 名玩家, v{version}",
+            "cluster_no_members": "暂无附属服务器接入",
+            "cluster_gateway": "主服地址: {url}",
             "reloading": "正在重载 LumenBridge...",
             "reload_success": "配置、规则库与子插件已重载（{rules} 条正则规则，{subplugins} 个子插件）。连接参数修改需重启服务器生效。",
             "reload_failed": "重载失败: {error}",
@@ -805,9 +859,14 @@
             "webui_host_all_hint": "\n注意: 正在监听所有网络接口，局域网设备可通过 本机IP:{port} 访问",
             "webui_host_staged": "监听地址 {host} 已写入配置（WebUI 当前未启用，下次启动生效）",
             "webui_host_failed": "监听地址切换失败: {error}",
-            "status_no_group": "未配置"
+            "status_no_group": "未配置",
+            "cluster_pending": "待回执命令数：{count}",
+            "cluster_recent": "最近命令：{recent}",
+            "cluster_replay": "事件补发缓冲：{count} 条",
+            "cluster_send_fail": "下行发送失败：{count} 次"
         },
-        "tagline": "Endstone 群服互通框架"
+        "tagline": "Endstone 群服互通框架",
+        "config_unknown_keys_stripped": "检测到配置中的未知键（历史遗留或笔误），已自动剥离：{keys}"
     },
     "adapter": {
         "connecting": "正在连接 OneBot 服务端: {target}",
@@ -836,7 +895,8 @@
         "send_queue_dropped_detail": "发送队列已满，丢弃待发消息: action={action} 目标={target}",
         "dispatch_queue_dropped": "事件派发队列已满（处理器阻塞过久），丢弃最旧的入站事件",
         "mode_forward": "正向 WebSocket",
-        "mode_reverse": "反向 WebSocket"
+        "mode_reverse": "反向 WebSocket",
+        "reconnect_gave_up": "已连续 {attempts} 次重连失败，停止自动重试（目标: {target}）。请检查连接配置后在面板重载连接，或修改配置后保存重建"
     },
     "chat_sync": {
         "log": {
@@ -866,7 +926,7 @@
             "welcome_upgraded": "内置入群欢迎规则已升级为 @ 新成员版本"
         },
         "reply": {
-            "not_bound": "该用户未绑定白名单",
+            "not_bound": "该用户未绑定",
             "unknown_user": "未知用户",
             "online_players_count": "在线玩家：{a}/{b}",
             "online_players_list": "在线玩家列表：",
@@ -882,7 +942,7 @@
             "exec_failed": "执行失败：命令不存在或服务器拒绝执行",
             "query_result": "查询结果：$xbox",
             "exec_result": "执行结果：$result",
-            "welcome_new": "欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩"
+            "welcome_new": "欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩"
         }
     },
     "subplugin_runtime": {
@@ -987,6 +1047,7 @@
             "password_error": "密码错误",
             "not_started": "未启动",
             "invalid_config": "无效的配置数据",
+            "invalid_config_detail": "无效的配置数据：{error}",
             "config_saved": "保存成功。连接类参数（ws_type/target/token 等）需执行 /lumen reload 或重启后生效",
             "rules_must_be_array": "规则必须是数组",
             "rules_test_invalid": "测试消息不能为空且不超过 2000 字符",
@@ -1064,7 +1125,17 @@
             "updates_disabled": "框架更新已禁用",
             "updates_unavailable": "更新服务不可用",
             "url_filename_invalid": "链接文件名非法（须为 .whl / .zip）",
-            "write_plugins_failed": "写入 plugins 目录失败：{error}"
+            "write_plugins_failed": "写入 plugins 目录失败：{error}",
+            "cluster_gateway_only": "该操作仅主服（gateway）可用",
+            "cluster_rpc_kind_rejected": "集群批量操作不支持该类型: {kind}",
+            "cluster_servers_required": "请选择目标服务器",
+            "cluster_batch_limit": "单次批量操作最多 {limit} 个服务器",
+            "cluster_config_forbidden": "批量套用不允许包含以下配置段: {keys}",
+            "cluster_payload_too_large": "载荷超过集群通道上限（256KB），请减少后重试",
+            "cluster_member_not_found": "成员 {name} 不在线",
+            "cluster_kicked": "已断开成员 {name}",
+            "cluster_sync_too_large": "集群同步下载超过大小上限",
+            "nodescope_global_forbidden": "该操作属于主服本机（集群全局资源），成员代理面板不可用；请切换回主服面板执行（当前代理：{server}）"
         }
     },
     "config_labels": {
@@ -1222,7 +1293,7 @@
             "section": "白名单绑定",
             "enable": {
                 "label": "启用白名单绑定",
-                "desc": "允许 QQ 用户绑定白名单"
+                "desc": "允许 QQ 用户绑定游戏账号"
             },
             "auto_add": {
                 "label": "自动加白名单",
@@ -1243,6 +1314,34 @@
             "remove_on_leave": {
                 "label": "退群自动移除",
                 "desc": "QQ 用户退群时自动移除对应玩家白名单"
+            },
+            "official_qq_bind_enable": {
+                "label": "启用 QQ 号绑定",
+                "desc": "允许官方机器人用户绑定 QQ 号与游戏账号（仅官方域）"
+            },
+            "qq_bind_verify_enable": {
+                "label": "启用头像验证",
+                "desc": "自助绑定 QQ 号时比对头像（需安装 Pillow）"
+            },
+            "qq_bind_avatar_threshold": {
+                "label": "头像相似度阈值",
+                "desc": "感知哈希汉明距离阈值，0-16，越小越严格（默认 6）"
+            },
+            "qq_bind_rate_limit": {
+                "label": "验证频率上限",
+                "desc": "同一用户 10 分钟内最多验证次数，0 表示不限"
+            },
+            "official_qq_bind_mode": {
+                "label": "QQ 号绑定验证模式",
+                "desc": "申请人发起绑定后的验证方式；选 manual 会出现管理员确认专属配置"
+            },
+            "official_qq_bind_manual_window": {
+                "label": "待确认申请有效期（秒）",
+                "desc": "绑定申请超过该时长未被确认即作废"
+            },
+            "official_qq_bind_confirm_keyword": {
+                "label": "管理员确认关键词",
+                "desc": "管理员发送该关键词（后接 @申请人 或 QQ 号）完成绑定确认"
             }
         },
         "regex_engine": {
@@ -1328,6 +1427,10 @@
             "forward_cancelled": {
                 "label": "转发被取消的聊天",
                 "desc": "被其他插件/addon取消的聊天是否仍转发到QQ：auto=按广播证据智能判定（美化插件重发→转发，禁言/屏蔽→不转发）；always=始终转发；never=取消即不转发"
+            },
+            "prefix_server_name": {
+                "label": "消息前置服务器名",
+                "desc": "开启后插件/正则发出的每条 QQ 消息最前面注入 \"[服名]\\n\"（换行分隔）；集群成员消息由主服注入来源服名。单服未配置服名时不注入"
             }
         },
         "pip": {
@@ -1395,6 +1498,13 @@
                 "allow_player": {
                     "label": "允许普通玩家",
                     "desc": "开启后普通玩家也可执行 /lumen pip"
+                }
+            },
+            "cluster": {
+                "section": "cluster 命令",
+                "allow_player": {
+                    "label": "允许普通玩家",
+                    "desc": "开启后普通玩家也可执行 /lumen cluster 查看集群状态"
                 }
             }
         },
@@ -1585,6 +1695,7 @@
         "connection": "连接设置",
         "sync": "群服互通",
         "chat": "聊天转发",
+        "cluster": "多服集群",
         "whitelist": "白名单绑定",
         "regex_engine": "正则引擎",
         "webui": "Web 面板",
@@ -1718,6 +1829,7 @@
         "load_error": "适配器配置文件解析失败（{error}），已跳过该文件",
         "legacy_layout_hint": "检测到旧版单文件存储（connections.json），本次启动已按旧内容加载；保存任意配置后将自动切换为新版分文件存储（connections/ 目录）。建议运行迁移脚本 migrate_storage.py 完成包括数据文件在内的完整迁移",
         "adapter_invalid": "适配器「{name}」（{id}）配置无效，已跳过加载: {error}",
+        "sync_migrated": "已把适配器「{name}」的群服互通设置迁移到多服集群适配器（服务器级配置，各服务器独立）",
         "load_failed": "连接配置加载失败",
         "create_failed": "创建适配器失败",
         "created": "适配器已创建",
@@ -1736,12 +1848,9 @@
         "add_adapter": "添加适配器",
         "add_title": "添加适配器",
         "edit_title": "适配器设置",
-        "hint": "OneBot 卡片直连 OneBot v11 协议端（NapCat / Lagrange 等）；AstrBot 卡片连接 astrbot_plugin_lumenbridge 插件端，可将群服互通扩展到 AstrBot 支持的全部平台；QQ 官方机器人卡片使用开放平台官方 API，无需部署协议端。保存后自动生效，无需重启。",
+        "hint": "OneBot 卡片直连 OneBot v11 协议端（NapCat / Lagrange 等）；QQ 官方机器人卡片使用开放平台官方 API，无需部署协议端。保存后自动生效，无需重启。",
         "type_websocket": "OneBot",
         "type_websocket_desc": "直连 OneBot v11 协议端（NapCat / Lagrange / LLOneBot 等）",
-        "type_astrbot": "AstrBot",
-        "type_astrbot_desc": "连接 AstrBot 插件端，扩展到 AstrBot 支持的全部平台",
-        "not_recommended": "不推荐",
         "type_qqofficial": "QQ 官方机器人",
         "type_qqofficial_desc": "QQ 开放平台官方 API（AppID + Secret），无需协议端，支持群聊与 C2C 私聊",
         "qqofficial_ws_mode": "官方网关",
@@ -1806,7 +1915,6 @@
         "bot_qq_qqofficial_hint": "官方机器人也有 QQ 号，填写后用于获取昵称与头像（AppID 不是 QQ 号）",
         "admin_qq": "管理员 QQ 号列表",
         "main_group": "群聊 QQ 号列表",
-        "groups_on_astrbot": "AstrBot 适配器的群号 / 会话在 AstrBot 插件端（astrbot_plugin_lumenbridge）的 UMO 配置中填写。",
         "sync_section": "群服互通设置",
         "name_ok": "确定",
         "name_cancel": "取消",
@@ -1841,6 +1949,27 @@
         "section_advanced": "高级设置",
         "enable_hint": "关闭后此适配器将停止收发消息",
         "item_count": "{n} 项",
+        "sync_moved_hint": "群服互通设置已迁移至「多服集群」适配器卡片（服务器级配置，各服务器独立设置）",
+        "sync_server_level_hint": "此为服务器级配置：每台服务器（主服 / 各附属服）各自设置，该服发到群里的消息（进服 / 死亡 / 聊天等通知）也按这份配置开关与渲染；附属服可在主服面板选中该服后修改，与附属服自身面板是同一份数据（改一处即生效）。",
+        "routing_section": "QQ 群路由（可选）",
+        "routing_hint": "按来源服务器指定消息发往哪些群（OneBot 填群号、QQ 官方填群 openid，多个用逗号分隔）。未列出的服务器发往全部群；会话类回复（如指令应答）仍回到原群，路由仅作用于广播类消息。",
+        "routing_default_groups": "默认目标群",
+        "routing_default_hint": "未在下方按服配置的服务器使用此目标群；留空 = 发往全部群",
+        "routing_server_ph": "服务器名（如 1服）",
+        "routing_groups_ph": "群号，多个逗号分隔（如 111,222）",
+        "routing_add_server": "＋ 添加服务器路由",
+        "member_role_empty": "成员模式下本地 QQ 适配器已隐藏（QQ 收发由主服统一中继），仅显示多服集群卡片。",
+        "member_view_load_failed": "成员连接信息获取失败：{error}",
+        "member_view_server_name": "服名",
+        "member_view_hint": "该成员的 QQ 连接由主服统一管理（主服连接页的适配器卡片）；此处仅配置其服务器级行为：群服互通、跨服聊天、断连降级提示。",
+        "member_view_adapter_managed": "由主服管理",
+        "member_view_adapters_title": "QQ 适配器状态",
+        "member_view_adapter_name": "名称",
+        "member_view_adapter_type": "类型",
+        "member_view_adapter_status": "状态",
+        "member_view_adapter_note": "备注",
+        "member_view_no_adapters": "该成员无本地 QQ 适配器（成员角色下 QQ 连接不启用）",
+        "member_view_save_hint": "保存写入该成员的集群卡片",
         "name_placeholder": "输入适配器名称",
         "bindkey_button": "获取绑定密钥",
         "bindkey_button_hint": "生成一次性密钥，在目标群发送绑定指令即可自动填入群号与管理员",
@@ -1854,10 +1983,42 @@
         "bindkey_expired": "密钥已失效",
         "bindkey_once_badge": "仅显示一次",
         "bindkey_warn": "密钥仅显示一次，关闭本窗口后无法再次查看；生成新密钥后旧密钥立即失效。",
-        "bindkey_generate_failed": "绑定密钥生成失败"
+        "bindkey_generate_failed": "绑定密钥生成失败",
+        "type_cluster": "多服集群",
+        "type_cluster_desc": "同一群管理多台服务器：主服持有全部机器人连接，附属服经内部总线接入，消息互通与远程治理。",
+        "cluster_section_basic": "角色与身份",
+        "cluster_section_connection": "连接",
+        "cluster_section_advanced": "高级设置",
+        "cluster_role": "集群角色",
+        "cluster_role_hint": "standalone=单服（其余字段不生效）；gateway=主服；member=附属服",
+        "cluster_enabled": "启用集群适配器",
+        "cluster_enabled_hint": "关闭后等效单服：不连接、不监听、不出现选服页；配置保留可随时再开",
+        "cluster_server_name": "集群服名",
+        "cluster_server_name_hint": "集群内唯一标识：1-32 位字母/数字/下划线/连字符/中文，不含空格",
+        "cluster_listen": "内部总线监听地址",
+        "cluster_listen_hint": "gateway 角色填写，host:port（默认仅本机）",
+        "cluster_gateway_url": "网关地址",
+        "cluster_gateway_url_hint": "member 角色填写，ws:// 或 wss://",
+        "cluster_token": "集群握手密钥",
+        "cluster_token_hint": "两种角色填同一明文；gateway 侧保存后自动转哈希存盘，明文不落盘",
+        "cluster_heartbeat": "心跳间隔（秒）",
+        "cluster_member_timeout": "成员心跳超时（秒）",
+        "cluster_cross_server_chat": "跨服聊天（服 ↔ 服游戏内互通）",
+        "cluster_auth_max_failures": "握手失败锁定阈值（次）",
+        "cluster_auth_lock_seconds": "锁定时长（秒）",
+        "cluster_replay": "事件补发",
+        "cluster_replay_buffer_size": "补发缓冲条数（0=禁用）",
+        "cluster_replay_ttl": "补发有效期（秒）",
+        "cluster_degrade_notify": "断连降级播报",
+        "cluster_member_webui": "成员面板治理（连接后转只读横幅）",
+        "cluster_card_exists": "已存在多服集群卡片（全局仅允许一张），请编辑现有卡片",
+        "cluster_card_role_standalone": "未启用（单服）",
+        "cluster_card_role_gateway": "主服务器",
+        "cluster_card_role_member": "附属服务器"
     },
     "hub": {
         "stop_failed": "停止适配器 {name} 失败：{error}",
+        "start_failed": "启动适配器 {name} 失败：{error}",
         "adapter_started": "适配器 {name} 已启动",
         "no_enabled_adapters": "没有已启用且配置完整的适配器，跳过连接启动（可在 WebUI「连接配置」中配置）"
     },
@@ -1915,7 +2076,8 @@
         "ban_ok": "[QQ官方] 已设置群 {group} 成员 {member} 的禁言（{seconds} 秒，0 为解除）",
         "ban_batch_limit": "[QQ官方] 批量禁言单次上限 10 人，已截断（收到 {count} 人）",
         "ban_batch_ok": "[QQ官方] 已批量禁言群 {group} 的 {count} 名成员",
-        "group_info_official_failed": "[QQ官方] 官方群信息接口不可用（多为白名单限制），回退本地兜底: {error}"
+        "group_info_official_failed": "[QQ官方] 官方群信息接口不可用（多为白名单限制），回退本地兜底: {error}",
+        "reconnect_gave_up": "[QQ官方] 已连续 {attempts} 次重连失败（AppID: {app_id}），停止自动重试。请检查 AppID/AppSecret 后在面板重载连接"
     },
     "openid": {
         "group": "本群 ID：{id}",
@@ -1928,5 +2090,106 @@
     },
     "chatsync": {
         "no_broadcast_target": "[互通] 适配器 {adapter} 未配置群列表且尚未发现任何群，已跳过本轮广播（官方适配器收到群消息后自动学习目标）"
+    },
+    "cluster": {
+        "gateway_started": "集群内部总线已监听 {addr}，等待附属服务器接入",
+        "member_webui_disabled": "[cluster] 已连接主服，成员面板已关闭（cluster.member_webui=false）",
+        "member_webui_restored": "[cluster] 与主服失联，成员面板已恢复",
+        "gateway_start_failed": "集群内部总线启动失败（地址被占用或无权限），附属服务器将无法接入",
+        "member_started": "集群成员启动，正在连接主服 {url}",
+        "server_chat_format": "[{server}] {sender}: {text}",
+        "receipt_offline": "离线，未执行",
+        "receipt_timeout": "超时未回执",
+        "exec_done": "已执行",
+        "exec_result": "执行结果：{result}",
+        "member_module_unavailable": "成员服模块不可用",
+        "relay_name": "集群中继 {id}",
+        "relay_default_name": "集群中继",
+        "relay_mode_name": "集群中继",
+        "member_degraded": "与主服的连接中断，群服互通暂不可用（将自动重连）",
+        "member_restored": "已恢复与主服的连接，群服互通恢复",
+        "connection_reloaded": "集群连接已按最新卡片配置热重载（当前角色：{role}）",
+        "member_residual_adapters_stopped": "成员角色下已停用本地 QQ 适配器连接（QQ 收发统一由主服中继；如需恢复单服模式请在集群卡片改回 standalone 后执行 /lumen reload）"
+    },
+    "clusterui": {
+        "members_unit": "台成员",
+        "select_title": "选择要管理的服务器",
+        "select_subtitle": "集群网关已就绪 —— 选择主服进入常规面板，或选择成员服进入代理管理",
+        "select_local_badge": "主服 · 网关",
+        "select_local_desc": "进入本服管理面板（含跨服聚合视图）",
+        "select_member_badge": "成员服",
+        "select_member_desc": "进入该服务器的代理管理模式（读走集群通道）",
+        "select_enter": "进入管理",
+        "capsule_current": "当前管理：{server}",
+        "capsule_switch": "切换",
+        "apply_global_confirm": "检测到 {n} 台在线成员服务器，是否将「{op}」同时应用到它们？",
+        "apply_global_ok": "「{op}」已同步到成员服务器",
+        "apply_global_fail": "「{op}」成员同步存在失败",
+        "member_offline_fallback": "成员服「{server}」已离线，已回到主服面板",
+        "role_gateway": "主服",
+        "link_ok": "总线在线",
+        "link_down": "总线离线",
+        "col_players": "在线",
+        "col_cpu": "CPU",
+        "col_memory": "内存",
+        "col_latency": "心跳",
+        "token_confirm": "重新生成集群 token？旧 token 立即失效，所有成员需更新凭据。",
+        "token_failed": "生成 token 失败：{error}",
+        "token_modal_title": "新集群 token（仅此一次展示）",
+        "token_once_warning": "明文仅此一次展示，关闭后无法再查看；落盘只存哈希。请立即复制并分发给成员服务器。",
+        "token_copied": "已复制到剪贴板",
+        "token_copy_failed": "复制失败，请手动选择复制",
+        "gateway_only_hint": "此操作仅主服（gateway）可用",
+        "offline_tag": "离线",
+        "reason_offline": "成员离线",
+        "reason_inflight_full": "在途请求已满（4），稍后重试",
+        "reason_no_capability": "成员版本过旧，不支持该操作（升级成员后自愈）",
+        "reason_no_gateway": "网关未启动",
+        "reason_busy": "成员繁忙",
+        "reason_rpc_timeout": "成员超时未回执",
+        "reason_payload_too_large": "内容超过 256KB 上限",
+        "reason_bad_request": "参数不合法",
+        "reason_unknown_kind": "成员不支持该操作",
+        "pick_members_title": "选择要同步安装的服务器（{op}）",
+        "pick_members_hint": "共 {n} 台在线成员可勾选；成员各自按同一下载地址下载并校验 sha256。",
+        "pick_members_apply": "开始安装",
+        "pick_members_empty": "请至少勾选一台服务器",
+        "reason_toggle_failed": "子插件不存在、清单损坏或写盘失败",
+        "reason_not_found": "目标不存在",
+        "reason_no_subplugin_manager": "子插件管理器未就绪",
+        "reason_download_failed": "下载失败（详见括号内原因：网络/证书/域名解析）",
+        "reason_install_error": "安装异常（详见括号内原因）",
+        "reason_install_timeout": "服务器主线程繁忙，安装排队超时（稍后以子插件列表核实）",
+        "reason_invalid_url": "下载地址不是 http/https",
+        "reason_host_not_allowed": "下载主机不在成员白名单（成员 WebUI 安全设置里添加）",
+        "member_page_forbidden": "成员面板无法打开主服的本地自定义页面（请在该服自己的面板查看）",
+        "self_server": "本服",
+        "config_batch_skipped": "跳过禁改键：{keys}（成员身份与面板安全，不参与批量）",
+        "config_batch_empty": "过滤禁改键后无可下发内容",
+        "audit_button": "集群审计",
+        "audit_time": "时间",
+        "audit_action": "操作",
+        "audit_target": "目标",
+        "audit_actor": "操作者",
+        "audit_detail": "详情",
+        "audit_empty": "暂无审计记录",
+        "audit_load_failed": "审计加载失败：{error}",
+        "switch_title": "服务器管理",
+        "switch_open": "切换服务器",
+        "switch_hint": "点击任意卡片进入对应面板；成员面板顶部常驻「当前管理」胶囊，防止误操作。",
+        "select_foot_hint": "成员面板为代理管理模式：读写均转发到目标服务器，顶部胶囊随时可切回。",
+        "select_local_self": "本机",
+        "member_read_failed": "读取成员数据失败",
+        "member_write_ok": "已写入 {server}（{op}）",
+        "member_write_fail": "写入 {server} 失败（{op}）：{error}",
+        "member_whitelist_readonly": "成员只读",
+        "member_task_note": "已下发到 {server} 在后台执行（无实时进度窗），完成后请刷新列表确认。",
+        "nodescope_global_forbidden": "该操作属于主服本机（集群全局资源），成员代理面板已禁用；请切换回主服面板执行。",
+        "nodescope_framework_hint": "框架更新与服务器重载属于主服全局操作，成员代理面板已禁用。",
+        "panel_target": "面板目标",
+        "token_regen_button": "重生成密钥"
+    },
+    "chat": {
+        "prefix_server_name": "[{server}] "
     }
 }

@@ -15,9 +15,9 @@ from typing import Any, Callable
 
 from .. import __version__
 from ..i18n import t as _t
-from ..vendor import import_websockets
+from ..ecosystem.vendor import import_websockets
 from . import packets
-from .message import format_message
+from .message import apply_server_prefix, format_message
 
 websockets = import_websockets()
 
@@ -28,6 +28,22 @@ API_TIMEOUT = 10.0
 SEND_QUEUE_SIZE = 100
 # 入站事件派发队列容量：超出时丢最旧保内存（与发送队列同策略）
 DISPATCH_QUEUE_SIZE = 2000
+# 正向连接最大重连次数：达到后停止重试并告警（防配置错误无限刷屏；
+# 重载连接或改配置重建实例后重新计数）。60s 上限 × 30 ≈ 30 分钟容忍
+MAX_RECONNECT_ATTEMPTS = 30
+
+# 重连日志降噪：前 3 次逐次记录，之后每 10 次汇总一条。协议端（NapCat /
+# go-cqhttp）未启动是常态，逐次告警会让后台每分钟刷屏；真正需要关注的
+# 首次失败与最终放弃仍然完整可见。
+_RECONNECT_VERBOSE_FIRST = 3
+_RECONNECT_VERBOSE_EVERY = 10
+
+
+def _reconnect_verbose(attempt: int) -> bool:
+    """第 attempt 次重连是否记录日志（attempt 为已失败次数，0 = 首次）。"""
+    if attempt < _RECONNECT_VERBOSE_FIRST:
+        return True
+    return attempt % _RECONNECT_VERBOSE_EVERY == 0
 # websockets 连接状态枚举值 OPEN（IntEnum，值为 1）
 _WS_STATE_OPEN = getattr(getattr(websockets, "State", None), "OPEN", 1)
 
@@ -35,13 +51,23 @@ _WS_STATE_OPEN = getattr(getattr(websockets, "State", None), "OPEN", 1)
 class OneBotAdapter:
     """OneBot v11 WebSocket 适配器（正向 / 反向双模式）"""
 
+    # 消息前置服名提供器（返回 "[本服名]\n" 或 ""）：由 AdapterHub 装配；
+    # 类属性默认 None（不注入）。前缀收口在适配器发送层——hub 门面、
+    # dispatcher reply()、子插件 QClient 全部经 send_group_msg/private_msg，
+    # 保证任何出口的消息前缀语义一致（防止"正则有前缀、子插件原文"分叉）。
+    # 注意须为类属性：桩测常用 __new__ 绕过 __init__，实例属性缺失会触发
+    # __getattr__ 委派而误报
+    server_prefix: Callable[[], str] | None = None
+
     def __init__(
         self,
         logger: Any,
         event_bus: Any,
         *,
         ws_type: int = 0,
-        target: str = "ws://127.0.0.1:3001",
+        # 空即未配置（不回退示例地址：曾有幽灵连接 ws://127.0.0.1:3001 的
+        # 历史事故——构造层绝不能再注入示例默认值）
+        target: str = "",
         listen_host: str = "0.0.0.0",
         listen_port: int = 3002,
         access_token: str = "",
@@ -59,7 +85,7 @@ class OneBotAdapter:
         self.listen_port = listen_port
         self.access_token = access_token
         self.bot_qq = bot_qq
-        # 多适配器元数据：id 对应 connections.json 卡片，type 为 websocket 或 astrbot
+        # 多适配器元数据：id 对应 connections.json 卡片，type 为 websocket 或 qqofficial
         self.adapter_id = adapter_id
         self.adapter_name = adapter_name
         self.adapter_type = adapter_type
@@ -106,7 +132,7 @@ class OneBotAdapter:
     @property
     def display_name(self) -> str:
         """卡片展示名：适配器名称 + 连接模式。"""
-        name = self.adapter_name or ("AstrBot" if self.adapter_type == "astrbot" else "OneBot")
+        name = self.adapter_name or "OneBot"
         return f"{name} ({self.mode_name})"
 
     @staticmethod
@@ -281,7 +307,10 @@ class OneBotAdapter:
         attempt = 0
         while self._running:
             try:
-                self.logger.info(_t("adapter.connecting", target=self.target))
+                # 协议端未启动是常态（NapCat / go-cqhttp 没开）：前 3 次正常
+                # 记录，之后降噪——每 10 次才汇总一条，避免后台每分钟刷屏。
+                if _reconnect_verbose(attempt):
+                    self.logger.info(_t("adapter.connecting", target=self.target))
                 async with websockets.connect(
                     self.target,
                     additional_headers=headers,
@@ -303,7 +332,7 @@ class OneBotAdapter:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                if self._running:
+                if self._running and _reconnect_verbose(attempt):
                     self.logger.warning(_t("adapter.connection_error", error=e))
             finally:
                 was_online = self._ws is not None
@@ -319,8 +348,17 @@ class OneBotAdapter:
             if not self._running:
                 break
             attempt += 1
+            if attempt > MAX_RECONNECT_ATTEMPTS:
+                # 达到上限：放弃重试并显式告警（此前无限重连会在配置错误时
+                # 刷屏数小时）；重载连接或改配置重建实例后重新计数
+                self.logger.error(_t(
+                    "adapter.reconnect_gave_up",
+                    target=self.target, attempts=MAX_RECONNECT_ATTEMPTS,
+                ))
+                break
             delay = min(60.0, 2.0 ** min(attempt, 6) + random.uniform(0, 2))
-            self.logger.warning(_t("adapter.disconnected", delay=delay, attempt=attempt))
+            if _reconnect_verbose(attempt):
+                self.logger.warning(_t("adapter.disconnected", delay=delay, attempt=attempt))
             await asyncio.sleep(delay)
 
     async def _reverse_serve(self) -> None:
@@ -628,10 +666,19 @@ class OneBotAdapter:
             if callback:
                 callback(None)
 
-    def send_group_msg(self, group_id: int, message: Any) -> None:
+    def _apply_own_prefix(self, message: Any) -> Any:
+        provider = getattr(self, "server_prefix", None)
+        prefix = provider() if callable(provider) else ""
+        return apply_server_prefix(message, prefix)
+
+    def send_group_msg(self, group_id: int, message: Any, *, no_prefix: bool = False) -> None:
+        if not no_prefix:
+            message = self._apply_own_prefix(message)
         self.send_pack(packets.group_message(group_id, format_message(message)))
 
-    def send_private_msg(self, user_id: int, message: Any) -> None:
+    def send_private_msg(self, user_id: int, message: Any, *, no_prefix: bool = False) -> None:
+        if not no_prefix:
+            message = self._apply_own_prefix(message)
         self.send_pack(packets.private_message(user_id, format_message(message)))
 
     def send_group_forward_msg(self, group_id: int, messages: Any) -> None:

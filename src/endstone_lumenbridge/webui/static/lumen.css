@@ -287,6 +287,26 @@ tr:last-child td { border-bottom: none; }
   display: flex; align-items: flex-start; gap: 14px;
   padding: 13px 2px; border-bottom: 1px solid var(--divider);
 }
+/* 条件显隐（元数据驱动 visible_when）：前置字段不匹配时收起该行（收放动画） */
+#config-form.no-anim .form-row { transition: none !important; }
+#config-form .form-row[data-cond-path]:not(.cond-collapsed) {
+  max-height: 360px;
+  transition: max-height .34s ease, opacity .24s ease, padding .34s ease, border .34s ease;
+  overflow: hidden;
+}
+#config-form .form-row[data-cond-path].cond-collapsed {
+  max-height: 0; opacity: 0; padding-top: 0; padding-bottom: 0;
+  border-bottom-color: transparent; overflow: hidden; pointer-events: none;
+  transition: max-height .34s ease, opacity .18s ease, padding .34s ease, border .34s ease;
+}
+/* 下拉展开时该行不裁剪：cluster 行收放动画依赖 overflow:hidden，会把绝对定位的
+   .ls-list 下拉列表一并裁掉（z-index 穿不透祖先 overflow 裁剪），角色选择框因此
+   只能看到顶部一截、其余选项无法点选。展开期间放开裁剪并抬高层级即可 */
+#config-form .form-row:has(.lumen-select.open) {
+  overflow: visible;
+  position: relative;
+  z-index: 60;
+}
 .form-row:last-of-type { border-bottom: none; }
 .form-row > label { width: 240px; flex-shrink: 0; padding-top: 8px; font-size: 14px; font-weight: 500; }
 .form-row > label .desc { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; font-weight: 400; line-height: 1.45; }

@@ -1,11 +1,13 @@
 """连接配置管理：适配器卡片列表的加载、校验与持久化（存储布局见 ConnectionManager）。
 
 每个适配器拥有独立的身份（机器人 QQ / 管理员 / 主群）与群服互通设置。
+多服集群（cluster 卡片）与 OneBot / QQ 官方机器人同级，也是一张连接卡片。
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -18,13 +20,60 @@ from urllib.parse import urlparse
 
 from .i18n import t as _t
 
-ADAPTER_TYPES = ("websocket", "astrbot", "qqofficial")
+ADAPTER_TYPES = ("websocket", "qqofficial", "cluster")
 
 ADAPTER_DEFAULT_NAMES = {
     "websocket": "OneBot",
-    "astrbot": "AstrBot",
     "qqofficial": "QQ 官方机器人",
+    "cluster": "多服集群",
 }
+
+
+def _default_cluster() -> dict[str, Any]:
+    """集群卡片字段（原 config.json cluster 段整体迁入；语义不变）。
+
+    - role=standalone（默认）：单服，卡片其余字段不生效
+    - gateway：主服，内部总线监听 listen；token 落盘 sha256（保存时自动转换）
+    - member：附属服，仅连 gateway_url；token 存明文
+    """
+    return {
+        # 适配器总开关：false = 等效 standalone（不连不监听不出选服页），
+        # 配置保留可随时再开（保存即热重载）
+        "enabled": True,
+        "role": "standalone",
+        # 本实例的集群内唯一标识（原顶层 server_name）
+        "server_name": "",
+        # gateway：内部总线监听地址 host:port
+        "listen": "127.0.0.1:8790",
+        # member：网关地址 ws:// 或 wss://
+        "gateway_url": "",
+        # 集群握手密钥：表单统一填明文，gateway 侧保存时自动转 sha256 落盘
+        "token": "",
+        # 心跳间隔（秒）
+        "heartbeat_interval": 5,
+        # 成员心跳超时（秒），gateway 侧生效
+        "member_timeout": 30,
+        # 跨服聊天（服 ↔ 服游戏内互通）
+        "cross_server_chat": True,
+        # 防爆破锁定：同 IP 连续 auth_max_failures 次握手失败锁定 auth_lock_seconds 秒
+        "auth_max_failures": 5,
+        "auth_lock_seconds": 600,
+        # 事件补发（gateway 侧有界环形缓冲，at-least-once）
+        "replay": True,
+        "replay_buffer_size": 512,
+        "replay_ttl": 60,
+        # 成员断连降级提示（member 侧）
+        "degrade_notify": True,
+        # 成员 WebUI 治理：true=保留本服面板，false=彻底关闭面板（member 侧）
+        "member_webui": True,
+        # 群服互通（v1.2 从 QQ 适配器卡片迁入：服务器级设置，各节点自己的
+        # cluster 卡片各存一份；QQ 收发统一走主服，此项归集群卡片语义更准）
+        "sync": _default_sync(),
+        # QQ 群路由（gateway 侧生效）：按来源服名指定消息发往哪些群。
+        # by_server: {服名: [群号/openid]}；default_groups: 未列出的服的
+        # 兜底目标。两者皆空 = 不路由（发往适配器配置的全部群，行为不变）
+        "routing": {"default_groups": [], "by_server": {}},
+    }
 
 
 def _default_sync() -> dict[str, Any]:
@@ -87,37 +136,29 @@ DEFAULT_ADAPTERS: list[dict[str, Any]] = [
         # 1<<0 频道变更 / 1<<1 频道成员 / 1<<3 语音房 / 1<<9 私域频道消息 /
         # 1<<10 表情表态 / 1<<24 群成员进退群 / 1<<26 互动 / 1<<27 审核 / 1<<28 论坛
         "extra_intents": 0,
+        # 被动回复额度（官方 2026-11-17：群聊 60min/50 次，管理员身份）；
+        # 非管理员身份官方仍限 5 次，超限由主动补发栈兜底
+        "passive_group_max_seq": 50,
+        "passive_group_window": 3540.0,
         "bot_qq": 0,
         "admin_qq": [],
         # QQ 官方适配器此处填 group_openid（逗号分隔字符串）
         "main_group": "",
         "sync": _default_sync(),
     },
+    {
+        "id": "cluster_default",
+        "type": "cluster",
+        "name": "多服集群",
+        **_default_cluster(),
+    },
 ]
 
 
-# 全类型空白模板（含 AstrBot，默认不展示但可手动创建）；深拷贝避免与 DEFAULT_ADAPTERS 共享内部引用
+# 全类型空白模板；深拷贝避免与 DEFAULT_ADAPTERS 共享内部引用
 ADAPTER_TEMPLATES: dict[str, dict[str, Any]] = {
     a["type"]: copy.deepcopy(a) for a in DEFAULT_ADAPTERS
 }
-ADAPTER_TEMPLATES.setdefault(
-    "astrbot",
-    {
-        "id": "astrbot_default",
-        "type": "astrbot",
-        "name": "AstrBot",
-        "enabled": False,
-        "ws_type": 0,
-        "target": "",
-        "listen_host": "0.0.0.0",
-        "listen_port": 6200,
-        "access_token": "",
-        "bot_qq": 0,
-        "admin_qq": [],
-        "main_group": "",
-        "sync": _default_sync(),
-    },
-)
 
 
 class ConnectionValidationError(ValueError):
@@ -125,6 +166,109 @@ class ConnectionValidationError(ValueError):
 
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
+
+# 集群 token / 服名校验（原 config.json cluster 段校验原样迁移，语义不变）
+_CLUSTER_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_CLUSTER_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_\-\u4e00-\u9fa5]{1,32}$")
+
+
+def _require_cluster_range(path: str, value: Any, low: float, high: float, unit: str = "") -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) \
+            or not low <= float(value) <= high:
+        raise ConnectionValidationError(f"{path} 必须位于 {low} 至 {high} {unit}之间".rstrip())
+
+
+def _validate_cluster_card(adapter: dict[str, Any]) -> None:
+    """校验集群卡片（gateway/member 角色约束，§2.2 冻结 schema）。
+
+    standalone 角色下其余字段一律不校验——单服用户零迁移、零行为变化。
+    """
+    role = str(adapter.get("role") or "standalone")
+    if role not in ("standalone", "gateway", "member"):
+        raise ConnectionValidationError("cluster.role 只能为 standalone、gateway 或 member")
+    enabled = adapter.get("enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise ConnectionValidationError("cluster.enabled 只能为布尔值")
+    server_name = str(adapter.get("server_name") or "").strip()
+    if server_name and not _CLUSTER_SERVER_NAME_RE.match(server_name):
+        raise ConnectionValidationError(
+            "集群服名只能为 1-32 位字母/数字/下划线/连字符/中文（不含空格）"
+        )
+    if role == "standalone":
+        return
+    if not server_name:
+        raise ConnectionValidationError(
+            "集群模式（role != standalone）必须配置集群服名作为集群内唯一标识"
+        )
+
+    heartbeat = adapter.get("heartbeat_interval", 5)
+    _require_cluster_range("cluster.heartbeat_interval", heartbeat, 1, 300, "秒")
+    timeout = adapter.get("member_timeout", 30)
+    if float(timeout) < 3.0 * float(heartbeat):
+        raise ConnectionValidationError(
+            "member_timeout 至少为 3 倍心跳间隔（防单次丢包即误判离线）"
+        )
+    _require_cluster_range("cluster.member_timeout", timeout, 3, 1800, "秒")
+    _require_cluster_range("cluster.auth_max_failures", adapter.get("auth_max_failures", 5), 1, 1000, "次")
+    _require_cluster_range("cluster.auth_lock_seconds", adapter.get("auth_lock_seconds", 600), 5, 86400, "秒")
+    # 补发与降级提示（replay_buffer_size=0 为合法关闭态）
+    _require_cluster_range("cluster.replay_buffer_size", adapter.get("replay_buffer_size", 512), 0, 10000, "条")
+    _require_cluster_range("cluster.replay_ttl", adapter.get("replay_ttl", 60), 5, 600, "秒")
+
+    token = str(adapter.get("token") or "")
+    if role == "gateway":
+        listen = str(adapter.get("listen") or "").strip()
+        host, _, port_text = listen.rpartition(":")
+        if not host or not port_text.isdigit() or not 1 <= int(port_text) <= 65535:
+            raise ConnectionValidationError(
+                "listen 必须是合法的 host:port 监听地址（如 127.0.0.1:8790）"
+            )
+        # 允许空值（分步配置）；非空经归一化必为 64 位 hex，此校验仅拦异常值
+        if token and not _CLUSTER_SHA256_RE.match(token):
+            raise ConnectionValidationError(
+                "token 在 gateway 角色下自动存 sha256：请填明文（保存时自动转换）或 64 位十六进制哈希"
+            )
+        # 群路由：仅做形状校验（群号/openid 混排，语义由出站路由解析）
+        routing = adapter.get("routing")
+        if routing is not None:
+            if not isinstance(routing, dict):
+                raise ConnectionValidationError("cluster.routing 必须是对象")
+            by_server = routing.get("by_server", {})
+            if not isinstance(by_server, dict):
+                raise ConnectionValidationError("cluster.routing.by_server 必须是对象（服名 → 群列表）")
+            for sname, groups in by_server.items():
+                if not isinstance(sname, str) or not sname.strip():
+                    raise ConnectionValidationError("cluster.routing.by_server 的服名必须是非空字符串")
+                if not isinstance(groups, list) or len(groups) > 100:
+                    raise ConnectionValidationError(
+                        f"cluster.routing.by_server[{sname}] 必须是最多 100 个群的列表"
+                    )
+            default_groups = routing.get("default_groups", [])
+            if not isinstance(default_groups, list) or len(default_groups) > 100:
+                raise ConnectionValidationError("cluster.routing.default_groups 必须是最多 100 个群的列表")
+    else:  # member
+        url = str(adapter.get("gateway_url") or "").strip()
+        parsed = urlparse(url)
+        if parsed.scheme not in {"ws", "wss"} or not parsed.netloc:
+            raise ConnectionValidationError("gateway_url 必须是有效的 ws:// 或 wss:// 地址")
+        # token 空值放行（分步配置）；非空不限长度（握手按 sha256 比对）
+
+
+def _normalize_cluster_token(adapter: dict[str, Any]) -> bool:
+    """gateway 角色下把明文 token 自动转为 sha256 落盘（member 存明文不变）。
+
+    表单与手改文件统一体验：token 字段永远填明文，gateway 侧自动哈希、
+    明文不落盘不写日志。返回是否发生改写。
+    """
+    if str(adapter.get("type") or "") != "cluster":
+        return False
+    if str(adapter.get("role") or "standalone") != "gateway":
+        return False
+    token = str(adapter.get("token") or "")
+    if not token or _CLUSTER_SHA256_RE.match(token):
+        return False
+    adapter["token"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return True
 
 
 def _norm_id_list(value: Any) -> list[Any]:
@@ -145,7 +289,14 @@ def _validate_adapter(adapter: dict[str, Any]) -> None:
         return adapter[key] if key in adapter else default
 
     if _get("type", "") not in ADAPTER_TYPES:
-        raise ConnectionValidationError("adapter.type 只能为 websocket、astrbot 或 qqofficial")
+        raise ConnectionValidationError("adapter.type 只能为 websocket、qqofficial 或 cluster")
+
+    adapter_type = str(_get("type", ""))
+
+    # 集群卡片：走专属校验（无 bot_qq/群/管理员/sync 等通用字段）
+    if adapter_type == "cluster":
+        _validate_cluster_card(adapter)
+        return
 
     # qqofficial 专属字段：AppID / AppSecret / 沙箱开关
     app_id = str(_get("app_id", "")).strip()
@@ -171,6 +322,16 @@ def _validate_adapter(adapter: dict[str, Any]) -> None:
             or not 0 <= intents <= (1 << 31) - 1:
         raise ConnectionValidationError("adapter.extra_intents 必须是 0 至 2^31-1 之间的整数")
 
+    # qqofficial 专属：被动回复额度（2026-11-17 规则：群聊 60min/50 次，管理员身份）。
+    # 次数与窗口可调（默认留余量防边界失效）；非管理员身份官方仍限 5 次，超限由补发栈兜底
+    max_seq = _get("passive_group_max_seq", 50)
+    if isinstance(max_seq, bool) or not isinstance(max_seq, int) or not 1 <= max_seq <= 200:
+        raise ConnectionValidationError("adapter.passive_group_max_seq 必须是 1 至 200 之间的整数")
+    window = _get("passive_group_window", 3540.0)
+    if isinstance(window, bool) or not isinstance(window, (int, float)) \
+            or not 60.0 <= float(window) <= 3600.0:
+        raise ConnectionValidationError("adapter.passive_group_window 必须是 60 至 3600 之间的秒数")
+
     name = str(_get("name", "")).strip()
     if not name or len(name) > 64:
         raise ConnectionValidationError("adapter.name 必须是 1 至 64 个字符")
@@ -178,9 +339,8 @@ def _validate_adapter(adapter: dict[str, Any]) -> None:
     if type(_get("enabled", False)) is not bool:
         raise ConnectionValidationError("adapter.enabled 必须是布尔值")
 
-    # WebSocket 五项仅 ws/astrbot 适用（qqofficial 走网关鉴权，多余键 load 时剔除）
-    adapter_type = str(_get("type", ""))
-    if adapter_type in ("websocket", "astrbot"):
+    # WebSocket 五项仅 websocket 适用（qqofficial 走网关鉴权，多余键 load 时剔除）
+    if adapter_type == "websocket":
         ws = _get("ws_type", 0)
         # bool 是 int 子类：True/False 会通过 in (0,1) 检查，须显式排除
         if isinstance(ws, bool) or ws not in (0, 1):
@@ -270,7 +430,7 @@ def _merge_adapter(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any
 ADAPTER_FILES: dict[str, str] = {
     "websocket": "websocket.json",
     "qqofficial": "qqofficial.json",
-    "astrbot": "astrbot.json",
+    "cluster": "cluster.json",
 }
 # WebSocket 专属连接字段：qqofficial 卡片不含，加载归一化时剔除存量残留键
 _WS_ONLY_FIELDS = ("ws_type", "target", "listen_host", "listen_port", "access_token")
@@ -285,8 +445,7 @@ class ConnectionManager:
         ├── config.json              # 主配置
         ├── connections/             # 适配器卡片（按类型分文件）
         │   ├── websocket.json
-        │   ├── qqofficial.json
-        │   └── astrbot.json
+        │   └── qqofficial.json
         └── data/                    # 运行数据（规则/白名单等）
 
     兼容：目录不存在时回退读取旧版单文件 connections.json（功能不断），
@@ -361,23 +520,43 @@ class ConnectionManager:
                             dropped_sources.add(source)
                         continue
                     merged = _merge_adapter(self._blank(item.get("type", "websocket")), item)
+                    # 幽灵 OneBot 卡片治理（历史事故）：早期版本的 hub 曾把空
+                    # target 回退成示例地址 ws://127.0.0.1:3001，且旧 config.json
+                    # 迁移也会把示例默认值原样落盘——"从未配置过 OneBot"的部署
+                    # 因此每分钟重连 127.0.0.1:3001。此处对「target 恰为示例
+                    # 占位值且无任何用户痕迹」的 websocket 卡片停用（enabled=False）；
+                    # 不清空 target（用户若真想连 3001，在连接页重新启用即可）。
+                    if (
+                        merged.get("type") == "websocket"
+                        and str(merged.get("target", "") or "").strip() == "ws://127.0.0.1:3001"
+                        and not int(merged.get("bot_qq", 0) or 0)
+                        and not (merged.get("admin_qq") or [])
+                        and not str(merged.get("main_group", "") or "").strip()
+                        and not str(merged.get("access_token", "") or "").strip()
+                        and bool(merged.get("enabled"))
+                    ):
+                        merged["enabled"] = False
                     # qqofficial 卡片剔除 ws 五项（官方域无此概念）
                     if merged.get("type") == "qqofficial":
                         for key in _WS_ONLY_FIELDS:
                             merged.pop(key, None)
+                    # 集群卡片剔除模板外残留键（历史/手改残留），gateway 明文 token 转哈希
+                    if merged.get("type") == "cluster":
+                        allowed = set(_default_cluster()) | {"id", "type", "name"}
+                        for key in list(merged.keys()):
+                            if key not in allowed:
+                                merged.pop(key, None)
+                        _normalize_cluster_token(merged)
+                    # 存量卡片中的已废弃 sync 键（v1 多服）静默剔除，
+                    # 避免旧数据卡死整张卡片校验
+                    sync = merged.get("sync")
+                    if isinstance(sync, dict):
+                        merged["sync"] = {k: v for k, v in sync.items() if k in _default_sync()}
                     if not str(merged.get("id") or "") or not _ID_RE.match(str(merged["id"])):
                         merged["id"] = self._gen_id(str(merged.get("type")))
                     else:
                         # id 归一化为字符串，避免手改成数字后 get/update/delete 永远失配
                         merged["id"] = str(merged["id"])
-                    # 撤下默认 AstrBot 卡片：未启用且从未配置的 astrbot_default 直接移除
-                    if (
-                        merged.get("id") == "astrbot_default"
-                        and not merged.get("enabled")
-                        and not str(merged.get("target") or "")
-                        and not str(merged.get("access_token") or "")
-                    ):
-                        continue
                     # 合并后逐个校验：单个适配器非法仅告警跳过，不中断其余适配器加载
                     try:
                         _validate_adapter(merged)
@@ -400,10 +579,38 @@ class ConnectionManager:
                         self._backup_file(source)
                 adapters = normalized or copy.deepcopy(DEFAULT_ADAPTERS)
             self.adapters = adapters
+            self._migrate_sync_to_cluster()
             self._invalidate_key_caches()
             # 内容有变化才落盘（reload 高频路径避免无谓写盘）；旧单文件借此自动切换新结构
             if fresh or original_adapters != self.adapters:
                 self._write_locked()
+
+    def _migrate_sync_to_cluster(self) -> None:
+        """v1.2 迁移：群服互通从 QQ 适配器卡片上移到集群卡片（服务器级）。
+
+        仅当集群卡片 sync 仍为默认值、而某 QQ 适配器卡片存在自定义 sync
+        时复制一次（幂等：集群卡一旦被单独编辑即不再覆盖）。旧字段在
+        适配器卡片中原样保留但不再被读取（向前兼容由 primary_sync 兜底）。
+        """
+        try:
+            cluster = self.cluster_card()
+            if cluster is None or not isinstance(cluster.get("sync"), dict):
+                return
+            if cluster["sync"] != _default_sync():
+                return
+            defaults = _default_sync()
+            for adapter in self.adapters:
+                sync = adapter.get("sync")
+                if (
+                    str(adapter.get("type", "")) in ("websocket", "qqofficial")
+                    and isinstance(sync, dict)
+                    and sync != defaults
+                ):
+                    cluster["sync"] = copy.deepcopy(sync)
+                    self.logger.info(_t("connections.sync_migrated", name=adapter.get("name")))
+                    return
+        except Exception:
+            pass
 
     def _backup_file(self, fpath: Path) -> None:
         """把指定存储文件备份为 .bak（剔除卡片或文件损坏时调用）。"""
@@ -426,9 +633,7 @@ class ConnectionManager:
 
     @staticmethod
     def _gen_id(adapter_type: str) -> str:
-        prefix = {"websocket": "ws", "astrbot": "astrbot", "qqofficial": "qo"}.get(
-            adapter_type, "ad"
-        )
+        prefix = {"websocket": "ws", "qqofficial": "qo", "cluster": "cl"}.get(adapter_type, "ad")
         return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
     @staticmethod
@@ -446,6 +651,12 @@ class ConnectionManager:
         if isinstance(conn, dict):
             result["ws_type"] = _to_int(conn.get("ws_type", 0) or 0, 0)
             result["target"] = str(conn.get("target", "") or "")
+            # 旧版 config.json 的 connection.target 默认值就是文档示例
+            # ws://127.0.0.1:3001（并非用户真实配置）。若原样迁移，第 656 行
+            # is_configured() 会因 target 非空判 True 而 enabled=True → 用户
+            # "从没配置过 OneBot" 也会幽灵连接 127.0.0.1:3001。占位值清空视为未配置。
+            if result["target"].strip() == "ws://127.0.0.1:3001":
+                result["target"] = ""
             result["listen_host"] = str(conn.get("listen_host", "0.0.0.0") or "0.0.0.0")
             result["listen_port"] = _to_int(conn.get("listen_port", 3002) or 3002, 3002)
             result["access_token"] = str(conn.get("access_token", "") or "")
@@ -505,7 +716,7 @@ class ConnectionManager:
             data = copy.deepcopy(self.adapters)
         if mask:
             for adapter in data:
-                for key in ("access_token", "app_secret"):
+                for key in ("access_token", "app_secret", "token"):
                     value = adapter.get(key)
                     if value:
                         adapter[key] = "*" * len(str(value))
@@ -535,10 +746,17 @@ class ConnectionManager:
             raise ConnectionValidationError("adapter 必须是对象")
         adapter_type = str(patch.get("type", "")).strip()
         if adapter_type not in ADAPTER_TYPES:
-            raise ConnectionValidationError("adapter.type 只能为 websocket、astrbot 或 qqofficial")
+            raise ConnectionValidationError("adapter.type 只能为 websocket、qqofficial 或 cluster")
+        # 集群卡片全局唯一：多套集群并存没有意义且歧义（server_name 唯一标识）
+        if adapter_type == "cluster":
+            with self._lock:
+                if any(a.get("type") == "cluster" for a in self.adapters):
+                    raise ConnectionValidationError(_t("connections.cluster_card_exists"))
         created = self._blank(adapter_type)
-        # 新建卡片默认启用：未配置完成前 hub 因 is_configured() 不通过不会实际建连
-        created["enabled"] = True
+        # 新建卡片默认启用：未配置完成前 hub 因 is_configured() 不通过不会实际建连；
+        # 集群卡片无启用开关（role=standalone 即未启用）
+        if adapter_type != "cluster":
+            created["enabled"] = True
         with self._lock:
             same = [a for a in self.adapters if a.get("type") == adapter_type]
             base_name = ADAPTER_DEFAULT_NAMES.get(adapter_type, "Adapter")
@@ -546,6 +764,7 @@ class ConnectionManager:
         patch = {k: v for k, v in patch.items() if k not in ("id",)}
         patch = self._unmask_patch(patch, created)
         created = _merge_adapter(created, patch)
+        _normalize_cluster_token(created)
         _validate_adapter(created)
         with self._lock:
             self._ensure_unique_name(created, exclude=None)
@@ -572,6 +791,7 @@ class ConnectionManager:
                 raise ConnectionValidationError(_t("connections.not_found", id=adapter_id))
             patch = self._unmask_patch(patch, current)
             merged = _merge_adapter(current, patch)
+            _normalize_cluster_token(merged)
             _validate_adapter(merged)
             self._ensure_unique_name(merged, exclude=adapter_id)
             self._ensure_unique_listen_port(merged, exclude=adapter_id)
@@ -594,12 +814,12 @@ class ConnectionManager:
 
     def _unmask_patch(self, patch: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
         """密钥掩码回填：前端提交等长 * 掩码时保留原值。"""
-        if self.is_masked(patch.get("access_token")) or self.is_masked(patch.get("app_secret")):
+        masked_keys = ("access_token", "app_secret", "token")
+        if any(self.is_masked(patch.get(key)) for key in masked_keys):
             patch = dict(patch)
-            if self.is_masked(patch.get("access_token")):
-                patch["access_token"] = str(current.get("access_token", "") or "")
-            if self.is_masked(patch.get("app_secret")):
-                patch["app_secret"] = str(current.get("app_secret", "") or "")
+            for key in masked_keys:
+                if self.is_masked(patch.get(key)):
+                    patch[key] = str(current.get(key, "") or "")
         return patch
 
     def _ensure_unique_name(self, adapter: dict[str, Any], *, exclude: str | None) -> None:
@@ -645,10 +865,13 @@ class ConnectionManager:
         with self._lock:
             return [a for a in self.adapters if a.get("type") == "websocket"]
 
-    @property
-    def astrbot_adapters(self) -> list[dict[str, Any]]:
+    def cluster_card(self) -> dict[str, Any] | None:
+        """集群卡片只读引用（无卡片返回 None；修改必须走 update()）。"""
         with self._lock:
-            return [a for a in self.adapters if a.get("type") == "astrbot"]
+            for adapter in self.adapters:
+                if adapter.get("type") == "cluster":
+                    return adapter
+        return None
 
     def primary_websocket(self) -> dict[str, Any] | None:
         """主 WebSocket 适配器（第一个启用且配置完整的，否则第一个）。
@@ -667,13 +890,24 @@ class ConnectionManager:
     def is_configured(adapter: dict[str, Any]) -> bool:
         """适配器是否已填写有效连接信息。
 
-        正向(ws_type=0) 需填 target，反向(ws_type=1) 需填监听端口；qqofficial 需 AppID/Secret。
+        正向(ws_type=0) 需填 target，反向(ws_type=1) 需填监听端口；qqofficial 需 AppID/Secret；
+        集群卡片需角色 + 服名 + 角色对应地址（listen / gateway_url）。
         """
-        if str(adapter.get("type", "")) == "qqofficial":
+        adapter_type = str(adapter.get("type", ""))
+        if adapter_type == "qqofficial":
             return bool(
                 str(adapter.get("app_id", "") or "").strip()
                 and str(adapter.get("app_secret", "") or "").strip()
             )
+        if adapter_type == "cluster":
+            role = str(adapter.get("role") or "standalone")
+            if role == "standalone":
+                return False
+            if not str(adapter.get("server_name", "") or "").strip():
+                return False
+            if role == "gateway":
+                return bool(str(adapter.get("listen") or "").strip())
+            return bool(str(adapter.get("gateway_url", "") or "").strip())
         if int(adapter.get("ws_type", 0) or 0) == 0:
             return bool(str(adapter.get("target", "") or "").strip())
         return int(adapter.get("listen_port", 0) or 0) > 0
@@ -761,8 +995,24 @@ class ConnectionManager:
         return None
 
     def primary_sync(self) -> dict[str, Any]:
-        """主适配器的群服互通配置（深拷贝兼容视图）。"""
+        """群服互通配置（服务器级，深拷贝兼容视图）。
+
+        v1.2 起归属于集群卡片；旧版数据（仅存于 QQ 适配器卡片）兜底读取。
+        """
+        card = self.cluster_card()
+        if card is not None and isinstance(card.get("sync"), dict):
+            return copy.deepcopy(card["sync"])
         primary = self.primary_websocket()
         if primary and isinstance(primary.get("sync"), dict):
-            return primary["sync"]
+            return copy.deepcopy(primary["sync"])
         return _default_sync()
+
+    def effective_sync(self) -> dict[str, Any]:
+        """与 primary_sync 同义（显式命名：集群卡片的群服互通配置）。"""
+        return self.primary_sync()
+
+    def cluster_routing(self) -> dict[str, Any]:
+        """gateway 集群卡片的 QQ 群路由配置（无效返回空 dict）。"""
+        card = self.cluster_card()
+        routing = card.get("routing") if card is not None else None
+        return routing if isinstance(routing, dict) else {}

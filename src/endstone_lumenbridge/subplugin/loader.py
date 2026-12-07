@@ -279,7 +279,7 @@ class SubPluginManager:
         module_name = f"lumenbridge_sub_{sp.folder.name}"
         try:
             # 刷新 importlib 缓存，让新装依赖可被发现
-            from ..pip_manager import PipManager
+            from ..ecosystem.pip_manager import PipManager
             PipManager.refresh_dependency_cache()
             deps_raw = sp.manifest.get("dependencies", [])
             if deps_raw is None:

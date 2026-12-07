@@ -8,15 +8,20 @@ LumenBridge 使用 pytest 测试套件，可在无 Endstone 服务器、无网�
 # 全量
 python -m pytest tests/ -q
 
+# 按主题子目录
+python -m pytest tests/cluster/ -q
+
 # 单个文件 / 单个用例
-python -m pytest tests/test_onebot_core.py -q
-python -m pytest tests/test_subplugin.py::test_xxx -q
+python -m pytest tests/onebot/test_onebot_core.py -q
+python -m pytest tests/subplugin/test_subplugin.py::test_xxx -q
 
 # 按关键字筛选
 python -m pytest tests/ -q -k "whitelist"
 ```
 
 环境要求：Python ≥ 3.11 + pytest，无需真实 endstone 包（见下文 stub 机制）。
+
+测试按主题分子目录（cluster / webui / onebot / subplugin / qq_bind / core / system，见 [项目结构](project-structure.md)）；`tests/conftest.py` 为根 conftest，注入 src 路径与 endstone stub，对全部子目录生效。新增测试放入对应主题子目录；跨目录复用测试桩时用 `sys.path.insert` 指向桩所在子目录（参考 `tests/core/test_storage_migration.py` 复用 onebot 桩）。
 
 ## 测试基建
 
@@ -81,7 +86,7 @@ python -m pytest tests/ -q -k "whitelist"
 
 1. 先改代码与既有测试；
 2. 同步更新 docs/ 对应章节；
-3. 跑 `python -m pytest tests/test_docs_alignment.py -q` 确认对齐。
+3. 跑 `python -m pytest tests/system/test_docs_alignment.py -q` 确认对齐。
 
 ## 相关文档
 

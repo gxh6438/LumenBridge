@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, Callable
 from ..i18n import DEFAULT_LANGUAGE, get_i18n, t as _t
 from ..onebot import message as msgbuilder
 from ..onebot import packets as packbuilder
+from ..subplugin.cluster_bridge import ClusterBridge
 from .. import __version__
 
 if TYPE_CHECKING:
@@ -841,6 +842,7 @@ class LumenContext:
         self.msgbuilder = msgbuilder
         self.packbuilder = packbuilder
         self.mc = MCBridge(plugin)
+        self.cluster = ClusterBridge(plugin)
         self.storage = Storage(data_dir)
         self.web = WebBridge(plugin, name, data_dir.name)
         self.i18n = get_i18n()
@@ -947,6 +949,42 @@ class LumenContext:
         entry = wl.get_binding_by_qq(qq, domain)
         return str(entry["xbox"]) if entry else None
 
+    def get_qq_number_by_pack(self, pack: dict[str, Any]) -> str | None:
+        """按事件包发送者查绑定的 QQ 号（自动按域路由）。
+
+        个人号域 user_id 本身就是 QQ 号直接返回；官方域查条目扩展字段 qq
+        （未启用 QQ 号绑定时官方域返回 None）。
+        """
+        wl = getattr(self._plugin, "whitelist_module", None)
+        if wl is None:
+            return None
+        if self.domain_of(pack) == "qq":
+            return str((pack or {}).get("user_id") or "") or None
+        return wl.get_qq_by_openid(str((pack or {}).get("user_id") or ""))
+
+    def get_xbox_by_qq_number(self, qq: int | str, timeout: float | None = None) -> str | None:
+        """按 QQ 号跨域查 XboxID：先个人号域（qid=QQ号），再官方域（qq 字段）。
+
+        timeout=None（默认）仅查本服白名单（现单服行为，零开销）；
+        timeout>0 时本服未命中则跨服聚合（集群成员 → query 主服、
+        网关 → rpc 广播成员），阻塞至多 timeout 秒，超时回 None 兜底。
+        跨服模式请在后台线程调用（勿阻塞 bus 事件线程），或改用
+        ``cluster.lookup_xbox`` 的异步回调。
+        """
+        if timeout is None:
+            wl = getattr(self._plugin, "whitelist_module", None)
+            if wl is None:
+                return None
+            return wl.get_xbox_by_qq_number(qq)
+        return self._plugin.cluster_xbox_lookup(qq, timeout=timeout)
+
+    def get_openid_by_qq(self, qq: int | str) -> str | None:
+        """官方域按 QQ 号查 openid（用户级优先，缺省回退成员级）。"""
+        wl = getattr(self._plugin, "whitelist_module", None)
+        if wl is None:
+            return None
+        return wl.get_openid_by_qq(qq)
+
     def call_action(
         self,
         action: str,
@@ -954,9 +992,32 @@ class LumenContext:
         callback: Callable[[Any], None] | None = None,
         timeout: float = 10.0,
     ) -> None:
-        """通用 OneBot action 调用入口：传入 callback 时回执到达后回调 callback(data)。"""
-        if self.QClient is not None:
-            self.QClient.call_action(action, params, callback=callback, timeout=timeout)
+        """通用 OneBot action 调用入口：传入 callback 时回执到达后回调 callback(data)。
+
+        发送类动作（send_group_msg / send_private_msg）与门面方法同口径注入
+        服名前缀——子插件此前经此原始入口外发会绕过前缀注入点（表现为
+        "命令有前缀、子插件原文"）。子插件消息前缀按约定**独占一行**：
+        ``[服名]\\n正文``（游戏播报类长文本，同行前缀会挤压正文首行）。
+        成员角色下经中继发往主服，由主服按来源服名注入（此处 prefix 为空）。
+        """
+        if self.QClient is None:
+            return
+        action = str(action or "")
+        p = params
+        if action in ("send_group_msg", "send_private_msg") and isinstance(params, dict):
+            from ..onebot.message import apply_server_prefix as _asp
+
+            provider = getattr(self.QClient, "server_prefix", None)
+            prefix = provider() if callable(provider) else ""
+            if prefix:
+                p = dict(params)
+                msg = params.get("message")
+                # 强制独占一行（子插件约定），不再按单行/多行自适应
+                if isinstance(msg, str):
+                    p["message"] = prefix.rstrip() + "\n" + msg
+                else:
+                    p["message"] = _asp(msg, prefix)
+        self.QClient.call_action(action, p, callback=callback, timeout=timeout)
 
     def _bus_for_registration(self, event: str) -> Any:
         """事件注册前置检查：context 已清理 / 总线不可用时拒绝注册。"""

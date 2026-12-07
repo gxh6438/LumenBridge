@@ -13,6 +13,41 @@ Segment = dict[str, Any]
 _local_image_roots: list[Path] = []
 
 
+def apply_server_prefix(message: Any, prefix: str) -> Any:
+    """给外发消息加前缀：字符串直接拼接；消息段数组在头部插入文本段。
+
+    前缀收口在适配器发送层（adapter.send_group_msg / send_private_msg），
+    hub 门面、dispatcher reply()、子插件 QClient、集群中继全部经此唯一
+    注入点，避免"正则有前缀、子插件原文"的分叉。
+
+    多行消息（查服列表、聚合回执等）前缀独占一行：``[服名]\\n正文``，
+    单行消息保持 ``[服名] 正文`` 同行——避免多行正文首行被挤压、
+    后续行看起来"无归属"。
+    """
+    if not prefix:
+        return message
+    if isinstance(message, str):
+        return _prefix_text(message, prefix)
+    if isinstance(message, list):
+        head = prefix
+        if any(
+            isinstance(seg, dict)
+            and seg.get("type") == "text"
+            and "\n" in str((seg.get("data") or {}).get("text") or "")
+            for seg in message
+        ):
+            head = prefix.rstrip() + "\n"
+        return [{"type": "text", "data": {"text": head}}, *message]
+    return message
+
+
+def _prefix_text(text: str, prefix: str) -> str:
+    """按正文是否多行选择同行 / 独占一行前缀。"""
+    if "\n" in text:
+        return prefix.rstrip() + "\n" + text
+    return prefix + text
+
+
 def set_local_image_roots(roots: Iterable[Path | str]) -> None:
     """设置允许 image() 读取本地文件的根目录列表。"""
     _local_image_roots[:] = [Path(r) for r in roots]

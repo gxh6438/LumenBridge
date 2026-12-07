@@ -9,7 +9,7 @@ LumenBridge 把 QQ 与 Xbox 玩家名双向绑定，群成员自助完成游戏�
 1. 群成员在已绑定的群里发送：
 
    ```
-   绑定白名单 我的Xbox名字
+   绑定 我的Xbox名字
    ```
 
 2. 机器人自动执行游戏命令 `allowlist add 我的Xbox名字`，成功后回复确认并记录绑定关系。
@@ -19,10 +19,48 @@ LumenBridge 把 QQ 与 Xbox 玩家名双向绑定，群成员自助完成游戏�
 群内发送：
 
 ```
-解绑白名单
+解绑
 ```
 
 机器人执行 `allowlist remove 玩家名`，成功后删除本地绑定记录。
+
+管理员可代解绑他人（可选服名选择器，见「多服支持」）：
+
+```
+解绑 Steve          # 按玩家名解绑（跨域查找）
+解绑 @某成员        # 按群成员解绑
+解绑 生存服 Steve   # 仅 server_name=生存服 的实例执行
+```
+
+### QQ 号绑定（仅 QQ 官方机器人）
+
+QQ 官方域默认只记录 openid（平台不下发 QQ 号）。开启后可把 QQ 号一并绑定，供子插件查询与防冒验证：
+
+```
+绑定 123456789 Steve 123
+```
+
+- 仅 `official_qq_bind_enable: true` 时识别「QQ号 + 玩家名」双参数格式（5-11 位数字开头 + 空格 + 玩家名）；关闭时整段视为玩家名，与旧行为一致
+- 开启后普通成员与管理员同权自助绑定，须通过头像验证（`qq_bind_verify_enable`，需安装 Pillow）：比对消息事件 `author.avatar` 与 `https://q1.qlogo.cn/g?b=qq&nk={QQ号}&s=640` 的感知哈希（pHash）距离，`qq_bind_avatar_threshold`（默认 6，0-16）内判定通过
+- 验证失败关闭：QQ 号不存在（默认企鹅头像）、头像不匹配、Pillow 缺失均拒绝并提示原因；`qq_bind_verify_enable: false` 时拒绝带 QQ 号绑定（无管理员代绑路径）
+- **局限**：头像比对只能防随手乱绑，无法防刻意仿冒（对方可把头像改成目标一致）；强需求请谨慎评估
+- 同一 QQ 号在官方域内唯一；绑定记录写入 `whitelist_official.json` 的 `qq`/`openid`/`verified`/`bound_at` 扩展字段（旧数据无这些字段照常加载）
+
+### 多服支持
+
+多个服务器实例（各自独立 server 目录、独立 LumenBridge、独立机器人 AppID）转发到同一个群时：
+
+```
+绑定 Steve            # 每个实例各自执行 = 全服生效
+绑定 all Steve        # 同上（显式写法）
+绑定 生存服 Steve     # 仅 server_name=生存服 的实例执行
+```
+
+- 顶层配置 `server_name` 标识本实例（留空 = 单服模式，行为与旧版完全一致）；`whitelist.server_names` 填全部服名（逗号分隔）
+- 无选择器 = 每实例各自执行（等价全服）；指定服名 = 仅匹配实例执行，其余实例静默忽略
+- 全服模式回执由主服聚合为**单条**消息：`[服名] 结果 / [服名] 结果`；离线成员回执为 `[服名] 离线，未执行`
+- 玩家名与服名同名时用引号转义：`绑定 "生存服"`
+- 同一群建议每服一个独立 AppID；同一 AppID 多实例连接会各自收到相同群事件导致重复回复，不支持
 
 ### 退群自动移除
 
@@ -34,9 +72,16 @@ LumenBridge 把 QQ 与 Xbox 玩家名双向绑定，群成员自助完成游戏�
 |------|------|------|------|
 | `enable` | bool | `true` | 白名单功能总开关（`/lumen reload` 后立即生效） |
 | `auto_add` | bool | `true` | 绑定后是否自动执行游戏 `allowlist add`；关闭则只记录绑定关系，不操作游戏白名单 |
-| `bind_keyword` | string | `"绑定白名单"` | 触发绑定的消息前缀，绑定名跟在关键词后面 |
-| `unbind_keyword` | string | `"解绑白名单"` | 触发解绑的完整消息（整条匹配） |
+| `bind_keyword` | string | `"绑定"` | 触发绑定的消息前缀，绑定名跟在关键词后面（兼容旧版「绑定白名单」） |
+| `unbind_keyword` | string | `"解绑"` | 触发解绑的消息前缀（兼容旧版「解绑白名单」）；无参数=本人解绑，带参数=管理员代解绑 |
 | `remove_on_leave` | bool | `true` | 玩家退群时自动移除游戏白名单 |
+| `official_qq_bind_enable` | bool | `false` | 允许官方域「绑定 <QQ号> <玩家名>」双参数格式（仅 QQ 官方机器人） |
+| `qq_bind_verify_enable` | bool | `true` | QQ 号绑定的头像验证开关；关闭时拒绝带 QQ 号绑定 |
+| `qq_bind_avatar_threshold` | int | `6` | 头像 pHash 汉明距离阈值（0-16，越小越严） |
+| `qq_bind_rate_limit` | int | `0` | 同一 openid 10 分钟内最多验证次数，0 = 不限 |
+| `server_names` | string | `""` | 已知服名列表（逗号分隔），供绑定/解绑识别服名选择器 |
+
+顶层另有 `server_name`（本实例服名，留空 = 单服模式）。
 
 ## 双域存储
 

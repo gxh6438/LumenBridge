@@ -14,6 +14,7 @@ from typing import Callable
 from ...i18n import t as _t
 from .auth_api import AuthApi
 from .base import RouteMixin
+from .cluster_api import ClusterApi
 from .config_api import ConfigApi
 from .connections_api import ConnectionsApi
 from .market_api import MarketApi
@@ -104,6 +105,11 @@ AUTHED_ROUTES: list[Route] = [
     ("POST", _lit("/api/updates/apply"), MarketApi.api_updates_apply),
     ("POST", _lit("/api/updates/reload"), MarketApi.api_updates_reload),
     ("GET", _lit("/api/updates/check"), MarketApi.api_updates_check),
+    # ---- 集群（WebUI v2 分服双面板：state 供选服页，rpc 供成员面板写通道）----
+    ("GET", _lit("/api/cluster/state"), ClusterApi.api_cluster_state),
+    ("POST", _lit("/api/cluster/rpc"), ClusterApi.api_cluster_rpc),
+    ("POST", _lit("/api/cluster/token"), ClusterApi.api_cluster_token),
+    ("GET", _lit("/api/cluster/audit"), ClusterApi.api_cluster_audit),
     # ---- 子插件 ----
     ("GET", _lit("/api/subplugins"), SubpluginsApi.api_subplugins_list),
     ("POST", _lit("/api/subplugins/reload"), SubpluginsApi.api_subplugins_reload_all),
@@ -131,7 +137,7 @@ AUTHED_ROUTES: list[Route] = [
 
 class ApiRoutes(
     AuthApi, PublicApi, SystemApi, ConfigApi, ConnectionsApi,
-    ModulesApi, MarketApi, PipApi, SubpluginsApi,
+    ModulesApi, MarketApi, PipApi, SubpluginsApi, ClusterApi,
 ):
     """全部 API mixin 的组合基类：server._RequestHandler 继承本类获得全部路由方法。
 

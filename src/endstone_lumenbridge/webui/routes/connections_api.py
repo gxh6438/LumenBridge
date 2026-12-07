@@ -23,6 +23,8 @@ class ConnectionsApi(RouteMixin):
         }})
 
     def api_connections_create(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 连接增删改 = gateway-global
+            return
         connections = self.require_connections()
         if connections is None:
             return
@@ -34,9 +36,14 @@ class ConnectionsApi(RouteMixin):
         except Exception as exc:  # noqa: BLE001
             self._send_json({"code": 400, "msg": str(exc)}, 400)
             return
+        if str(created.get("type", "")) == "cluster":
+            self._reload_cluster_and_respond(created)
+            return
         self._reload_and_respond(created)
 
     def api_connections_update(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 连接增删改 = gateway-global
+            return
         connections = self.require_connections()
         if connections is None:
             return
@@ -44,17 +51,24 @@ class ConnectionsApi(RouteMixin):
         if body is None:
             return
         try:
+            prior = connections.get(m.group(1)) or {}
             updated = connections.update(m.group(1), body)
         except Exception as exc:  # noqa: BLE001
             self._send_json({"code": 400, "msg": str(exc)}, 400)
             return
+        if str(updated.get("type", "")) == "cluster" or str(prior.get("type", "")) == "cluster":
+            self._reload_cluster_and_respond(updated)
+            return
         self._reload_and_respond(updated)
 
     def api_connections_delete(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 连接增删改 = gateway-global
+            return
         connections = self.require_connections()
         if connections is None:
             return
         try:
+            prior = connections.get(m.group(1)) or {}
             removed = connections.delete(m.group(1))
         except Exception as exc:  # noqa: BLE001
             self._send_json({"code": 400, "msg": str(exc)}, 400)
@@ -62,7 +76,31 @@ class ConnectionsApi(RouteMixin):
         if not removed:
             self.api_error(404, "connections.not_found", id=m.group(1))
             return
+        if str(prior.get("type", "")) == "cluster":
+            # 删除集群卡片 = 回到单服：停掉集群组件（member 形态需完整 reload）
+            self._reload_cluster_and_respond(None)
+            return
         self._reload_and_respond(None)
+
+    def _reload_cluster_and_respond(self, data: Any) -> None:
+        """集群卡片保存/删除后的热重载：幂等重启集群组件，角色立即生效。
+
+        member 角色涉及 hub 形态切换，无法原地换血：响应带 needs_reload=true，
+        前端提示用户执行 /lumen reload 完全生效。
+        """
+        needs_reload = False
+        try:
+            needs_reload = self.plugin.reload_cluster_connection()
+        except Exception as exc:  # noqa: BLE001
+            payload = {"code": 200, "msg": _t("connections.saved_reload_failed", error=exc)}
+            if data is not None:
+                payload = {"code": 200, "data": data, "msg": _t("connections.saved_reload_failed", error=exc)}
+            self._send_json(payload)
+            return
+        payload = {"code": 200, "msg": _t("connections.saved"), "needs_reload": needs_reload}
+        if data is not None:
+            payload = {"code": 200, "data": data, **payload}
+        self._send_json(payload)
 
     def _reload_and_respond(self, data: Any) -> None:
         """保存后重载连接；重载失败只提示，不回滚配置。"""
@@ -80,21 +118,27 @@ class ConnectionsApi(RouteMixin):
             self._send_json({"code": 200, "data": data, "msg": _t("connections.saved")})
 
     def api_connections_reload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 连接重载 = gateway-global
+            return
         try:
             self.plugin.reload_onebot_connection()
+            # 集群组件一并幂等重启（standalone 无操作），按钮语义 = 重载全部连接
+            self.plugin.reload_cluster_connection()
         except Exception as exc:  # noqa: BLE001
             self._send_json({"code": 500, "msg": str(exc)}, 500)
             return
         self._send_json({"code": 200, "msg": _t("connections.reloaded")})
 
     def api_connections_reveal(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 凭据揭示 = gateway-global
+            return
         connections = self.require_connections()
         if connections is None:
             return
         body = self._read_body()
         adapter_id = str(body.get("id", "") or "") if isinstance(body, dict) else ""
         key = str(body.get("key", "") or "") if isinstance(body, dict) else ""
-        if key not in ("access_token", "app_secret"):
+        if key not in ("access_token", "app_secret", "token"):
             self.api_error(400, "connections.reveal_invalid_key")
             return
         adapter = connections.get(adapter_id)
@@ -112,6 +156,8 @@ class ConnectionsApi(RouteMixin):
         }})
 
     def api_connections_bindkey(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 绑定密钥签发 = gateway-global
+            return
         group_bind = getattr(self.plugin, "group_bind_module", None)
         if group_bind is None:
             self.api_error(500, "connections.unavailable")
@@ -125,6 +171,8 @@ class ConnectionsApi(RouteMixin):
         self._send_json({"code": 200, "data": info})
 
     def api_qr_create(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # QQ 官方扫码登录 = gateway-global
+            return
         qr_ip = self.client_ip()
         with self.webui._qr_create_lock:
             qr_now = time.time()
@@ -162,6 +210,8 @@ class ConnectionsApi(RouteMixin):
         }})
 
     def api_qr_poll(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # QQ 官方扫码登录 = gateway-global
+            return
         from ...onebot import qqofficial_bind
 
         body = self._read_body()

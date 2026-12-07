@@ -51,6 +51,36 @@ class RouteMixin:
     def client_ip(self) -> str:
         return str(self.client_address[0]) if self.client_address else "unknown"
 
+    # ---- 节点作用域归属守卫（v1.3 NodeScope，HANDOVER §7.4）----
+
+    def panel_scope_member(self) -> str:
+        """请求来自哪个成员代理面板：``X-Lumen-Panel: member:<名字>`` 时返回
+        成员名；其余（主服面板 / 旧前端 / API 脚本）返回空串。
+
+        前端 ``api()`` 统一带此头；本断言只用于防止成员面板作用域下的 UI
+        误操作打穿到 gateway 本地资源（安全边界仍是登录鉴权本身）。
+        """
+        headers = getattr(self, "headers", None)
+        raw = str(headers.get("X-Lumen-Panel") or "") if headers else ""
+        if raw.startswith("member:"):
+            # 前端对成员名做百分号编码：HTTP 头只允许 ISO-8859-1，
+            # 中文服名直接进头会让 fetch 抛 "non ISO-8859-1 code point"
+            return urllib.parse.unquote(raw[len("member:"):]).strip()[:64]
+        return ""
+
+    def forbid_member_panel_scope(self) -> bool:
+        """gateway-global 资源写 handler 的作用域断言。
+
+        当前请求来自成员代理面板时一律 403（forbidden），绝不允许
+        「看着是成员服、实际改了主服」。拦截时已发送响应，返回 True；
+        调用方直接 ``return``。node-local 资源请改走 /api/cluster/rpc。
+        """
+        member = self.panel_scope_member()
+        if not member:
+            return False
+        self.api_error(403, "webui.msg.nodescope_global_forbidden", server=member)
+        return True
+
     # ---- 前置检查（失败时已发送响应，返回 None / False）----
 
     def require_market(self) -> Any:

@@ -36,6 +36,10 @@
   </div>
 </div>
 
+<!-- 集群服务器选择页（Phase B2）：登录后 gateway 全屏覆盖层（position:fixed，
+     与登录层独立）；仅在存在在线成员时由 cluster_select.js 显示 -->
+<div id="cluster-select-view" class="cluster-select-view" style="display:none"></div>
+
 <div id="app-view">
   <div class="layout">
     <aside class="sidebar glass">
@@ -81,10 +85,19 @@
     </aside>
 
     <main class="main">
+      <!-- 集群全局组件：服务器选择器（gateway）；显隐由 cluster.js 依据
+           /api/cluster/state 驱动，standalone 恒隐藏（成员角色横幅已移除） -->
+      <!-- 代理模式胶囊（v2 双面板）：scope=具体成员时常驻"当前管理：X [切换]"，防误操作 -->
+      <div id="cluster-server-capsule" class="cluster-server-capsule" style="display:none"></div>
       <div id="page-dashboard" class="page">
         <div class="page-title" data-i18n="dashboard.title">总览</div>
         <div class="page-sub" id="dash-version"></div>
         <div class="grid stats" id="dash-cards"></div>
+        <!-- 服务器切换模块（v2，gateway）：当前面板 + 全服一览，点击跳选服页；standalone 隐藏 -->
+        <div class="section" id="dash-switch-section" style="display:none">
+          <h3 data-i18n="clusterui.switch_title">服务器管理</h3>
+          <div class="card glass" id="dash-switch-body" style="padding:16px 18px"></div>
+        </div>
         <div class="section">
           <h3><span data-i18n="dashboard.server_metrics">服务器资源</span> <span style="float:right;font-weight:400;color:var(--green);display:inline-flex;align-items:center;gap:5px"><span class="status-dot ok" style="margin:0;width:7px;height:7px"></span><span data-i18n="common.realtime">实时</span></span></h3>
           <div class="grid metrics-grid" id="dash-metrics">
@@ -142,18 +155,7 @@
 
         <div id="config-basic-pane">
           <div class="glass config-pane-panel">
-          <div class="config-nav" id="config-nav">
-            <button class="config-nav-btn" data-target="chat" onclick="scrollToConfigSection('chat')" data-i18n="config_nav.chat">聊天转发</button>
-            <button class="config-nav-btn" data-target="whitelist" onclick="scrollToConfigSection('whitelist')" data-i18n="config_nav.whitelist">白名单绑定</button>
-            <button class="config-nav-btn" data-target="regex_engine" onclick="scrollToConfigSection('regex_engine')" data-i18n="config_nav.regex_engine">正则引擎</button>
-            <button class="config-nav-btn" data-target="webui" onclick="scrollToConfigSection('webui')" data-i18n="config_nav.webui">Web 面板</button>
-            <button class="config-nav-btn" data-target="background" onclick="scrollToConfigSection('background')" data-i18n="config_nav.background">背景图</button>
-            <button class="config-nav-btn" data-target="language" onclick="scrollToConfigSection('language')" data-i18n="config_nav.language">语言</button>
-            <button class="config-nav-btn" data-target="pip" onclick="scrollToConfigSection('pip')" data-i18n="config_nav.pip">pip 包管理</button>
-            <button class="config-nav-btn" data-target="commands" onclick="scrollToConfigSection('commands')" data-i18n="config_nav.commands">命令权限</button>
-            <button class="config-nav-btn" data-target="marketplace" onclick="scrollToConfigSection('marketplace')" data-i18n="config_nav.marketplace">插件市场</button>
-            <button class="config-nav-btn" data-target="updates" onclick="scrollToConfigSection('updates')" data-i18n="config_nav.updates">框架更新</button>
-          </div>
+          <div class="config-nav" id="config-nav"></div>
           <div class="toolbar">
             <div class="segment">
               <button id="seg-form" class="active" onclick="setConfigMode('form')" data-i18n="config.form_mode">表单模式</button>
@@ -178,11 +180,11 @@
           <div class="glass config-pane-panel">
           <div id="adapter-cards" class="adapter-cards"></div>
           <div class="adapter-actions">
-            <button class="btn adapter-add-btn" onclick="openAddAdapterModal()">＋ <span data-i18n="connections.add_adapter">添加适配器</span></button>
+            <button class="btn adapter-add-btn" id="adapter-add-btn" onclick="openAddAdapterModal()">＋ <span data-i18n="connections.add_adapter">添加适配器</span></button>
             <button class="btn small ghost" onclick="loadConnections()" data-i18n="config.refresh_button">刷新</button>
           </div>
           </div>
-          <div class="hint" data-i18n="connections.hint">WebSocket 卡片直连 OneBot v11 协议端（NapCat / Lagrange 等）；AstrBot 卡片连接 astrbot_plugin_lumenbridge 插件端，可将群服互通扩展到 AstrBot 支持的全部平台。保存后自动生效，无需重启。</div>
+          <div class="hint" data-i18n="connections.hint">WebSocket 卡片直连 OneBot v11 协议端（NapCat / Lagrange 等）。保存后自动生效，无需重启。</div>
         </div>
 
         <div id="config-filter-pane" style="display:none">
@@ -334,7 +336,7 @@
         </div>
         <div class="card glass table-wrap">
           <table id="wl-table">
-            <thead><tr><th data-i18n="whitelist.qq">QQ 号</th><th data-i18n="whitelist.xbox_id">Xbox ID</th><th style="width:110px" data-i18n="common.operations">操作</th></tr></thead>
+            <thead><tr><th data-i18n="whitelist.qq">QQ 号</th><th data-i18n="whitelist.xbox_id">Xbox ID</th><th data-i18n="whitelist.bound_qq">绑定 QQ 号</th><th data-i18n="whitelist.verified">验证方式</th><th style="width:110px" data-i18n="common.operations">操作</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
@@ -413,8 +415,11 @@
           <label style="display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);white-space:nowrap">
             <input type="checkbox" id="log-autoscroll" checked style="width:18px;height:18px;accent-color:var(--accent)"> <span data-i18n="logs.auto_scroll">自动滚动</span>
           </label>
+          <!-- 集群审计（v2，gateway）：日志页切换视图查看 audit.jsonl 尾部 -->
+          <button class="btn small ghost" id="cluster-audit-btn" onclick="toggleClusterAuditView()" data-i18n="clusterui.audit_button">集群审计</button>
         </div>
         <div class="log-box" id="log-box"></div>
+        <div id="cluster-audit-box" style="display:none"></div>
         <div class="hint log-statusbar">
           <span><span class="log-dot" id="log-dot"></span><span id="log-status" class="tag gray">尚未连接</span></span>
           <span id="log-meta"></span>
@@ -509,13 +514,13 @@
           <span class="adapter-type-desc" data-i18n="connections.type_qqofficial_desc">QQ 开放平台官方 API（AppID + Secret），无需协议端，支持群聊与 C2C 私聊</span>
         </span>
       </button>
-      <button class="adapter-type-option astrbot-option" onclick="createAdapter('astrbot')">
-        <span class="adapter-type-icon bot">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1" fill="currentColor"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/></svg>
+      <button class="adapter-type-option" onclick="createAdapter('cluster')">
+        <span class="adapter-type-icon cluster">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="7" rx="2"/><path d="M2 12h20"/><rect x="2" y="15" width="20" height="7" rx="2"/><circle cx="6" cy="5.5" r="0.5" fill="currentColor"/><circle cx="6" cy="18.5" r="0.5" fill="currentColor"/></svg>
         </span>
         <span class="adapter-type-info">
-          <span class="adapter-type-name"><span data-i18n="connections.type_astrbot">AstrBot</span> <em class="not-recommended" data-i18n="connections.not_recommended">不推荐</em></span>
-          <span class="adapter-type-desc" data-i18n="connections.type_astrbot_desc">连接 AstrBot 插件端，扩展到 AstrBot 支持的全部平台</span>
+          <span class="adapter-type-name" data-i18n="connections.type_cluster">多服集群</span>
+          <span class="adapter-type-desc" data-i18n="connections.type_cluster_desc">同一群管理多台服务器：主服持有全部机器人连接，附属服经内部总线接入</span>
         </span>
       </button>
     </div>
@@ -575,7 +580,7 @@
       <div class="dropzone" id="dropzone" onclick="document.getElementById('zip-input').click()">
         <div class="icon">⇪</div>
         <div data-i18n="subplugins.install_drop_hint">点击选择或拖入 .zip 子插件安装包</div>
-        <div style="font-size:12px;margin-top:6px;opacity:.7" data-i18n="subplugins.install_drop_desc">安装包需包含 main.py（可选 lumen.json 清单），最大 64MB</div>
+        <div style="font-size:12px;margin-top:6px;opacity:.7" id="install-drop-desc" data-i18n="subplugins.install_drop_desc">安装包需包含 main.py（可选 lumen.json 清单），最大 64MB</div>
       </div>
       <input type="file" id="zip-input" accept=".zip" style="display:none" onchange="uploadZip(this.files[0])">
       <div class="progress-track" id="up-progress-track"><div class="progress-bar" id="up-progress-bar"></div></div>
@@ -958,5 +963,10 @@
 <!-- qrcode-generator (MIT, Kazuhiko Arase)：QQ 官方机器人扫码登录二维码渲染（本地内置，离线可用） -->
 <script src="qrcode.min.js"></script>
 <script src="app.js"></script>
+<!-- 集群管理台前端（Phase 4b）：依赖 app.js 的全局函数；standalone 角色下全部 no-op -->
+<script src="cluster.js"></script>
+<script src="cluster_pages.js"></script>
+<!-- 集群服务器选择页（Phase B2）：gateway 登录后先选服再进面板；standalone 零影响 -->
+<script src="cluster_select.js"></script>
 </body>
 </html>

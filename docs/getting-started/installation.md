@@ -29,8 +29,7 @@ plugins/
     ├── config.json          # 基础配置（语言、白名单、正则引擎、WebUI 等）
     ├── connections/         # 连接配置（适配器卡片，按类型分文件）
     │   ├── websocket.json   #   QQ 个人号（OneBot WebSocket）卡片
-    │   ├── qqofficial.json  #   QQ 官方机器人卡片
-    │   └── astrbot.json     #   AstrBot 中继卡片
+    │   └── qqofficial.json  #   QQ 官方机器人卡片
     ├── subplugins/          # 已安装的子插件
     │   └── <插件名>/
     │       ├── lumen.json   #   子插件清单

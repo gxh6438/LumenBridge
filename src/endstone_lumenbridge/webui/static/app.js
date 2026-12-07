@@ -248,16 +248,32 @@ function maskClick(ev, id) {
 async function api(method, path, body) {
   const opts = {
     method,
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + TOKEN },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + TOKEN,
+      // 节点作用域声明（v1.3 NodeScope）：成员代理面板下带 member:<名字>，
+      // 后端据此对 gateway-global 写路由回 403（绝不静默写主服）。
+      // 成员名必须百分号编码：HTTP 头只允许 ISO-8859-1，中文服名直接进头
+      // 会让 fetch 直接抛 "String contains non ISO-8859-1 code point"，
+      // 表现为成员面板「配置加载失败」且整页请求全挂。
+      "X-Lumen-Panel": (typeof clusterPanelMember === "function" && clusterPanelMember())
+        ? "member:" + encodeURIComponent(clusterPanelMember()) : "local",
+    },
   };
   if (body !== undefined) opts.body = JSON.stringify(body);
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (res.status === 401) {
     logout(true);
-    throw new Error(data.msg || t("errors.login_expired"));
+    const err = new Error(data.msg || t("errors.login_expired"));
+    err.status = 401;
+    throw err;
   }
-  if (data.code && data.code !== 200) throw new Error(data.msg || t("errors.request_failed"));
+  if (data.code && data.code !== 200) {
+    const err = new Error(data.msg || t("errors.request_failed"));
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -394,6 +410,7 @@ function logout(silent) {
   localStorage.removeItem("lumen_token");
   closeLogStream();
   stopMetricsPolling();
+  if (typeof stopClusterPolling === "function") stopClusterPolling();  // 集群状态轮询（Phase 4b）
   if (pipPollTimer) { clearInterval(pipPollTimer); pipPollTimer = null; }
   pipTaskState = null;
   if (typeof configNavObserver !== "undefined" && configNavObserver) { configNavObserver.disconnect(); configNavObserver = null; }
@@ -411,7 +428,10 @@ function showApp() {
   document.getElementById("login-view").style.display = "none";
   document.getElementById("app-view").style.display = "block";
   startDashboardRefresh();
-  nav("dashboard");
+  if (typeof startClusterPolling === "function") startClusterPolling();  // 集群状态轮询（Phase 4b；standalone 亦无害）
+  // B2 选服门：gateway + 在线成员 → 先选服再进面板；其余角色直接进（cluster_select.js 缺省时亦直接进）
+  if (typeof clusterSelectGate === "function") clusterSelectGate(() => nav("dashboard"));
+  else nav("dashboard");
   loadCustomPages();
   loadBackground();
 }
@@ -868,6 +888,10 @@ function nav(page, customUrl, customTitle) {
   }
 
   if (currentPage === "logs" && page !== "logs") closeLogStream();
+  // 集群视图态还原（Phase 4b）：离开日志页时关审计视图、停跨服合并轮询
+  if (currentPage === "logs" && page !== "logs") {
+    if (typeof _resetClusterLogViews === "function") _resetClusterLogViews();
+  }
   if (currentPage === "dashboard" && target !== "dashboard") stopMetricsPolling();
   if (currentPage === "config" && target !== "config") stopConfigExternalPolling();
   if (currentPage === "marketplace" && target !== "marketplace") {
@@ -901,6 +925,12 @@ function nav(page, customUrl, customTitle) {
   requestAnimationFrame(syncTabbarEdges);
 
   if (customUrl) {
+    // 成员面板禁开主服本地自定义页面：customUrl 始终指向主服本地文件
+    // （残留按钮 / 直改 URL 都拦下，各服管理页面完全分开）
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      toast(t("clusterui.member_page_forbidden"), true);
+      return;
+    }
     document.getElementById("custom-title").textContent = customTitle || t("subplugins.custom_page_default_title");
     const frame = document.getElementById("custom-frame");
     frame.dataset.seq = String(++customPageSeq);  // 新加载序号：旧页面的高度上报一律作废
@@ -927,6 +957,12 @@ function nav(page, customUrl, customTitle) {
 
 async function loadDashboard() {
   try {
+    /* 双面板数据源（v2）：成员面板用集群心跳快照渲染（数据粒度 10s） */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      renderMemberDashboard();
+      renderMemberMetrics();
+      return;
+    }
     const { data: rawData } = await api("GET", "/api/overview");
     const d = rawData || {};
     document.getElementById("dash-version").textContent = t("dashboard.subtitle", { version: d.version });
@@ -960,19 +996,17 @@ async function loadDashboard() {
         ? t("dashboard.reverse_ws")
         : t("common.not_set"));
     const onlinePlayers = Array.isArray(d.online_players) ? d.online_players : [];
-    // OneBot 连接卡片：按启用的适配器类型分别显示（QQ个人号 / QQ官方bot / AstrBot）
+    // OneBot 连接卡片：按启用的适配器类型分别显示（QQ个人号 / QQ官方bot）
     const adapters = Array.isArray(d.adapters) ? d.adapters : [];
     const connSeg = (label, ok) =>
       `<span class="conn-seg"><span class="status-dot ${ok ? "ok" : "bad"}"></span>${esc(label)} ${ok ? esc(t("dashboard.connected")) : esc(t("dashboard.disconnected"))}</span>`;
     const typeOf = (a) => String(a.type || "websocket");
     const enabledList = adapters.filter((a) => a.enabled);
     const segs = [];
-    const qqList = enabledList.filter((a) => typeOf(a) !== "qqofficial" && typeOf(a) !== "astrbot");
+    const qqList = enabledList.filter((a) => typeOf(a) !== "qqofficial");
     const officialList = enabledList.filter((a) => typeOf(a) === "qqofficial");
-    const astrList = enabledList.filter((a) => typeOf(a) === "astrbot");
     if (qqList.length) segs.push(connSeg(t("dashboard.conn_type_onebot"), qqList.some((a) => a.connected)));
     if (officialList.length) segs.push(connSeg(t("dashboard.conn_type_qqofficial"), officialList.some((a) => a.connected)));
-    if (astrList.length) segs.push(connSeg(t("dashboard.conn_type_astrbot"), astrList.some((a) => a.connected)));
     const connValue = segs.length
       ? segs.join("")
       : `<span class="status-dot ${d.connected ? "ok" : "bad"}"></span>${d.connected ? t("dashboard.connected") : t("dashboard.disconnected")}`;
@@ -1036,6 +1070,12 @@ function showMetricsUnavailable(reason) {
 async function loadServerMetrics() {
   const gen = metricsGeneration;
   try {
+    /* 成员面板：仪表来自集群心跳快照（CLUSTER_STATE，10s 轮询刷新） */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      if (gen !== metricsGeneration) return;
+      renderMemberMetrics();
+      return;
+    }
     const { data: m } = await api("GET", "/api/server/metrics");
     if (gen !== metricsGeneration) return;
     const cpuCard = document.getElementById("metric-cpu-card");
@@ -1104,9 +1144,18 @@ async function loadConfig() {
       }
     }
     if (i18nReady) mergeConfigLabelsFromI18n();
-    const { data } = await api("GET", "/api/config");
+    /* 双面板数据源（v2）：成员面板走 rpc config.get（脱敏快照） */
+    let cfgData;
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      const results = await clusterRpc("config.get", [clusterPanelMember()], {}, 10);
+      const r = (results && results[clusterPanelMember()]) || {};
+      if (!r || !r.ok) throw new Error(clusterReasonText(r && (r.reason || r.error)) || t("config.load_failed", { error: "rpc" }));
+      cfgData = r.config && typeof r.config === "object" ? r.config : {};
+    } else {
+      ({ data: cfgData } = await api("GET", "/api/config"));
+    }
     if (generation !== configGeneration || currentPage !== "config") return;
-    configData = data && typeof data === "object" ? data : {};
+    configData = cfgData;
     renderConfigForm();
     const ta = document.getElementById("config-json");
     const text = JSON.stringify(configData, null, 4);
@@ -1135,6 +1184,8 @@ document.addEventListener("change", (e) => {
 /** 轮询外部手改：后端 GET /api/config 检测到指纹变化会先热重载再返回最新值。 */
 async function pollExternalConfig() {
   if (currentPage !== "config" || !TOKEN) { stopConfigExternalPolling(); return; }
+  // 成员面板：本地 /api/config 是本服数据，轮询会覆盖成员表单——直接跳过
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) return;
   try {
     const { data } = await api("GET", "/api/config");
     if (!data || typeof data !== "object") return;
@@ -1185,7 +1236,8 @@ const SENSITIVE_FIELD_KEYS = new Set(["password", "secret", "access_token", "app
 function renderConfigForm() {
   const container = document.getElementById("config-form");
   if (!container || !configData || typeof configData !== "object") return;
-  const TOP_ORDER = ["connection", "admin_qq", "main_group", "debug", "chat", "sync", "whitelist", "regex_engine", "webui", "background", "language", "pip", "commands", "marketplace", "updates"];
+  // 表单分区顺序与 config.py DEFAULT_CONFIG 的分组排序保持一致
+  const TOP_ORDER = ["chat", "whitelist", "regex_engine", "language", "webui", "background", "pip", "marketplace", "updates", "commands", "debug"];
   const ordered = {};
   for (const k of TOP_ORDER) {
     if (k in configData) ordered[k] = configData[k];
@@ -1203,41 +1255,17 @@ function renderConfigForm() {
       } else {
         const { label, desc } = labelOf(path, key);
         const descHtml = desc ? `<span class="desc">${esc(desc)}</span>` : "";
+        // 控件元数据（后端 CONFIG_WIDGETS 下发）：select 多选项 / visible_when 条件显隐
+        const widget = configLabels[path] && configLabels[path].widget;
         let ctrl;
-        if (path === "connection.ws_type") {
-          const isForward = val === 0 || val === "0";
-          ctrl = `<div class="ws-mode-selector" data-path="${path}">
-            <div class="ws-mode-card ${isForward ? "selected" : ""}" data-value="0" onclick="selectWsMode(this)">
-              <div class="ws-mode-icon">→</div>
-              <div class="ws-mode-info">
-                <div class="ws-mode-title">${esc(t("config.ws_mode_forward"))}</div>
-                <div class="ws-mode-desc">${esc(t("config.ws_mode_forward_desc"))}</div>
-              </div>
-            </div>
-            <div class="ws-mode-card ${!isForward ? "selected" : ""}" data-value="1" onclick="selectWsMode(this)">
-              <div class="ws-mode-icon">←</div>
-              <div class="ws-mode-info">
-                <div class="ws-mode-title">${esc(t("config.ws_mode_reverse"))}</div>
-                <div class="ws-mode-desc">${esc(t("config.ws_mode_reverse_desc"))}</div>
-              </div>
-            </div>
-          </div>`;
-        } else if (path === "language") {
-          const langOptions = [
-            { value: "auto", label: t("config.language_options.auto") },
-            { value: "en", label: t("config.language_options.en") },
-            { value: "zh_CN", label: t("config.language_options.zh_CN") },
-            { value: "zh_TW", label: t("config.language_options.zh_TW") },
-          ];
-          ctrl = `<div class="ctrl">${buildSelect("cf-" + path, langOptions, String(val), t("config.select_language"))}</div>`;
-        } else if (path === "chat.forward_cancelled") {
-          const fcOptions = [
-            { value: "auto", label: t("config.forward_cancelled_options.auto") },
-            { value: "always", label: t("config.forward_cancelled_options.always") },
-            { value: "never", label: t("config.forward_cancelled_options.never") },
-          ];
-          const cur = fcOptions.some((o) => o.value === String(val)) ? String(val) : "auto";
-          ctrl = `<div class="ctrl">${buildSelect("cf-" + path, fcOptions, cur)}</div>`;
+        if (widget && widget.select && Array.isArray(widget.select.options) && widget.select.options.length) {
+          // 元数据驱动的多选项下拉：选项文案按界面语言 t() 解析，不硬编码
+          const options = widget.select.options.map((o) => {
+            const text = t(o.label_key);
+            return { value: String(o.value), label: text !== o.label_key ? text : String(o.value) };
+          });
+          const cur = options.some((o) => o.value === String(val)) ? String(val) : String(options[0].value);
+          ctrl = `<div class="ctrl">${buildSelect("cf-" + path, options, cur)}</div>`;
         } else if (typeof val === "boolean") {
           ctrl = `<div class="switch"><input type="checkbox" id="cf-${path}" ${val ? "checked" : ""}>
                   <label class="track" for="cf-${path}"></label></div>`;
@@ -1255,7 +1283,12 @@ function renderConfigForm() {
         } else {
           ctrl = `<div class="ctrl"><input type="text" id="cf-${path}" value="${esc(val)}"></div>`;
         }
-        let rowHtml = `<div class="form-row"><label>${esc(label)}${descHtml}</label>${ctrl}</div>`;
+        // 条件显隐行：携带前置条件（字段路径 + 期望值），applyConfigFieldVisibility 联动
+        let condAttrs = "";
+        if (widget && widget.visible_when && widget.visible_when.path) {
+          condAttrs = ` data-cond-path="${esc(widget.visible_when.path)}" data-cond-value="${esc(String(widget.visible_when.equals))}"`;
+        }
+        let rowHtml = `<div class="form-row" data-path="${esc(path)}"${condAttrs}><label>${esc(label)}${descHtml}</label>${ctrl}</div>`;
         const hasSection = !prefix && configLabels[key] && configLabels[key]._;
         if (hasSection && val !== null && typeof val !== "object") {
           html += `<div class="section" id="config-section-${esc(key)}"><h3>${esc(sectionTitleOf(key))}</h3>${rowHtml}</div>`;
@@ -1267,14 +1300,21 @@ function renderConfigForm() {
     return html;
   };
   container.innerHTML = walk(ordered, "");
+  buildConfigNav();
+  // 首帧禁用过渡：初次渲染直接呈现折叠态，避免“先展开再收起”闪烁
+  container.classList.add("no-anim");
+  applyConfigFieldVisibility();
+  requestAnimationFrame(() => requestAnimationFrame(() => container.classList.remove("no-anim")));
   initConfigNavSpy();
 }
 
-function selectWsMode(card) {
-  const selector = card.closest(".ws-mode-selector");
-  if (!selector) return;
-  selector.querySelectorAll(".ws-mode-card").forEach((c) => c.classList.remove("selected"));
-  card.classList.add("selected");
+/** 条件显隐（元数据驱动）：前置字段当前值不匹配的行收起（借鉴集群角色联动逻辑） */
+function applyConfigFieldVisibility() {
+  document.querySelectorAll("#config-form .form-row[data-cond-path]").forEach((row) => {
+    const ctrl = document.getElementById("cf-" + row.dataset.condPath);
+    const cur = ctrl ? String(ctrl.value || "") : "";
+    row.classList.toggle("cond-collapsed", cur !== String(row.dataset.condValue || ""));
+  });
 }
 
 function collectConfigForm() {
@@ -1283,11 +1323,6 @@ function collectConfigForm() {
     for (const [key, val] of Object.entries(obj)) {
       const path = prefix ? prefix + "." + key : key;
       if (val !== null && typeof val === "object" && !Array.isArray(val)) { walk(val, path); continue; }
-      if (path === "connection.ws_type") {
-        const selected = document.querySelector('.ws-mode-selector[data-path="connection.ws_type"] .ws-mode-card.selected');
-        if (selected) { obj[key] = Number(selected.dataset.value); }
-        continue;
-      }
       const el = document.getElementById("cf-" + path);
       if (!el) continue;
       if (typeof val === "boolean") obj[key] = el.checked;
@@ -1316,8 +1351,21 @@ async function saveConfig() {
     } else {
       body = JSON.parse(document.getElementById("config-json").value);
     }
+    /* 成员面板：写走 rpc config.set（禁改键过滤 + 剔掩码） */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      const ok = await clusterRemoteSaveConfig(body);
+      if (ok) loadConfig();
+      return;
+    }
     const res = await api("POST", "/api/config", body);
     toast(res.msg || t("config.save_success"));
+    /* 双面板轻融合（v2 B3）：本地保存成功后询问是否应用到全部在线成员 */
+    if (typeof clusterSyncWrite === "function") {
+      const { patch } = clusterRemoteConfigPatch(body);
+      if (Object.keys(patch).length) {
+        await clusterSyncWrite("config.set", { patch }, t("config.title"));
+      }
+    }
     if (oldConfig && configNeedsReload(oldConfig, body)) {
       showReloadPrompt("reload_prompt.message_config", "");
     }
@@ -1478,7 +1526,7 @@ function setEditorLive(hostId, live) {
 }
 
 
-/* 子插件配置面板（AstrBot 配置页风格复刻）*/
+/* 子插件配置面板 */
 /* 布局：左信息右控件的两列行式 + 分组嵌套卡片；特性：搜索过滤、单项恢复默认、
    secret 密码遮罩、数字滑块、chips 列表编辑器（批量导入）、多选复选框组、
    textarea 全屏编辑、未保存拦截、Ctrl/Cmd+S 快捷保存 */
@@ -1642,22 +1690,33 @@ function pcRenderRow(item, index) {
       `<button type="button" class="pc-fullscreen-btn" onclick="pcOpenEditor(${index})" title="${esc(t("subplugins.config_editor_title"))}">${PC_EXPAND_SVG}</button>` +
       `</div>`;
   } else if (item.type === "file") {
-    const accept = esc(item.accept || "image/*");
-    const uploadUrl = esc(item.upload_url || "");
-    const key = esc(item.key);
-    const hasVal = !!(item.val && String(item.val).trim());
-    const hint = hasVal ? esc(String(item.val)) : "点击选择图片上传";
-    ctrl =
-      `<div id="${id}-preview" class="file-upload-preview" ` +
-      `style="min-height:56px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;` +
-      `border:1px dashed var(--divider);border-radius:var(--radius-sm);background:var(--input-bg);cursor:pointer;` +
-      `font-size:.85rem;color:var(--muted);transition:border-color .18s,background .18s" ` +
-      `onclick="document.getElementById('${id}').click()" ` +
-      `onmouseover="this.style.borderColor='var(--accent)'" ` +
-      `onmouseout="this.style.borderColor='var(--divider)'">` +
-      `<span class="file-upload-hint">${hint}</span></div>` +
-      `<input type="file" id="${id}" accept="${accept}" data-upload-url="${uploadUrl}" data-key="${key}" ` +
-      `data-preview-id="${id}-preview" style="display:none">`;
+    // 成员面板：upload_url 指向成员本机，网关无法代传文件——只读提示
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      const hasVal = !!(item.val && String(item.val).trim());
+      ctrl =
+        `<div class="file-upload-preview" ` +
+        `style="min-height:56px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;` +
+        `border:1px dashed var(--divider);border-radius:var(--radius-sm);background:var(--input-bg);` +
+        `font-size:.85rem;color:var(--muted);cursor:not-allowed">` +
+        `<span class="file-upload-hint">${hasVal ? esc(String(item.val)) : esc(t("subplugins.config_file_remote_disabled"))}</span></div>`;
+    } else {
+      const accept = esc(item.accept || "image/*");
+      const uploadUrl = esc(item.upload_url || "");
+      const key = esc(item.key);
+      const hasVal = !!(item.val && String(item.val).trim());
+      const hint = hasVal ? esc(String(item.val)) : "点击选择图片上传";
+      ctrl =
+        `<div id="${id}-preview" class="file-upload-preview" ` +
+        `style="min-height:56px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;` +
+        `border:1px dashed var(--divider);border-radius:var(--radius-sm);background:var(--input-bg);cursor:pointer;` +
+        `font-size:.85rem;color:var(--muted);transition:border-color .18s,background .18s" ` +
+        `onclick="document.getElementById('${id}').click()" ` +
+        `onmouseover="this.style.borderColor='var(--accent)'" ` +
+        `onmouseout="this.style.borderColor='var(--divider)'">` +
+        `<span class="file-upload-hint">${hint}</span></div>` +
+        `<input type="file" id="${id}" accept="${accept}" data-upload-url="${uploadUrl}" data-key="${key}" ` +
+        `data-preview-id="${id}-preview" style="display:none">`;
+    }
   } else {
     // text：secret=True 渲染为密码框 + 明文切换
     const inputType = item.secret ? "password" : "text";
@@ -2004,6 +2063,24 @@ async function openPluginConfig(name) {
   document.getElementById("plugin-config-title").textContent = name + t("subplugins.config_title_suffix");
   document.getElementById("plugin-config-body").innerHTML = '<div class="empty-state">' + esc(t("subplugins.config_loading")) + '</div>';
   document.getElementById("plugin-config-modal").classList.add("show");
+  // 成员面板：schema 经 subplugin.config.get 快照取回（file 项渲染时禁用）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      const schema = await clusterRemoteLoadPluginConfig(name);
+      if (editingPluginConfig !== name) return;
+      if (!schema) {
+        document.getElementById("plugin-config-body").innerHTML =
+          `<div class="empty-state error">${esc(t("subplugins.config_no_config"))}</div>`;
+        return;
+      }
+      editingPluginSchema = schema;
+      renderPluginConfig(schema);
+    } catch (e) {
+      document.getElementById("plugin-config-body").innerHTML =
+        `<div class="empty-state error">${esc(t("subplugins.config_load_failed", { error: e.message }))}</div>`;
+    }
+    return;
+  }
   try {
     const { data: schema } = await api("GET", "/api/plugins/config/" + encodeURIComponent(name));
     if (editingPluginConfig !== name) return;
@@ -2022,14 +2099,25 @@ async function savePluginConfig() {
   const schema = editingPluginSchema;
   if (!name || !schema || !Array.isArray(schema.items)) return;
   savePluginConfigInflight = true;
+  // 收集普通配置字段（file/section 类型跳过，file 由独立端点处理）
+  const body = {};
+  schema.items.forEach((item, index) => {
+    if (item.type === "file" || item.type === "section") return;
+    const value = pcControlValue(item, index);
+    if (value !== undefined) body[item.key] = value;
+  });
   try {
+    // 成员面板：写目标成员（file 项已在渲染层禁用，无暂存文件）；成功后全局应用（排除自身）
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      const ok = await clusterRemoteSavePluginConfig(name, body);
+      if (ok) {
+        pcSetDirty(false);
+        closeModal("plugin-config-modal");
+        await clusterSyncWrite("subplugin.config.set", { name, values: body }, name, { exclude: [clusterPanelMember()] });
+      }
+      return;
+    }
     // 1) 先保存普通配置字段（file/section 类型跳过，file 由独立端点处理）
-    const body = {};
-    schema.items.forEach((item, index) => {
-      if (item.type === "file" || item.type === "section") return;
-      const value = pcControlValue(item, index);
-      if (value !== undefined) body[item.key] = value;
-    });
     const res = await api("POST", "/api/plugins/config/" + encodeURIComponent(name), body);
 
     // 2) 上传暂存的文件（用户点了保存才真正提交，取消则丢弃）
@@ -2069,6 +2157,7 @@ async function savePluginConfig() {
     toast(res.msg || t("subplugins.config_save_success"));
     pcSetDirty(false);
     closeModal("plugin-config-modal");
+    if (typeof clusterSyncWrite === "function") await clusterSyncWrite("subplugin.config.set", { name, values: body }, name);  // B3 全局应用通道
   } catch (e) { toast(t("subplugins.config_save_failed", { error: e.message }), true); }
   finally { savePluginConfigInflight = false; }
 }
@@ -2161,7 +2250,7 @@ const RULE_PATTERN_PRESETS = [
   { labelKey: "rules.pattern_presets.exact_word", value: "^关键词$" },
   { labelKey: "rules.pattern_presets.contains_word", value: "关键词" },
   { labelKey: "rules.pattern_presets.starts_with", value: "^你好" },
-  { labelKey: "rules.pattern_presets.bind_whitelist", value: "^绑定白名单(.+)$" },
+  { labelKey: "rules.pattern_presets.bind_whitelist", value: "^绑定(.+)$" },
   { labelKey: "rules.pattern_presets.number_cmd", value: "^#(\\d+)$" },
 ];
 /* 完整规则模板：选择后自动填入整条规则（触发方式/关键词/条件/动作），
@@ -2271,6 +2360,10 @@ function onSelectOption(optEl) {
   if (id && id.indexOf("plugin-config-") === 0) {
     pcRefreshDirty();
     pcUpdateRestoreButtons();
+  }
+  if (id && id.indexOf("cf-") === 0) {
+    applyConfigFieldVisibility();
+    return;
   }
   if (id === "rule-preset" && value) {
     const input = document.getElementById("rule-pattern");
@@ -2540,6 +2633,11 @@ document.addEventListener("change", (e) => {
 
 async function loadRules() {
   try {
+    /* 双面板数据源（v2）：成员面板走 rpc rules.list */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      await clusterRemoteLoadRules();
+      return;
+    }
     const { data } = await api("GET", "/api/rules");
     rulesData = Array.isArray(data) ? data : [];
     renderRulesList();
@@ -2601,11 +2699,31 @@ async function saveRules() {
     } else {
       rules = rulesData;
     }
+    /* 成员面板：写走 rpc rules.save；主服面板：本地保存后询问全局应用 */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      const ok = await clusterRemoteSaveRules(rules);
+      if (ok) {
+        rulesData = rules;
+        renderRulesList();
+        syncRulesJson();
+        /* 成员面板同样提供"应用到其余成员"（与主服面板口径一致；
+           排除刚写入的成员，避免重复写） */
+        if (typeof clusterSyncWrite === "function") {
+          await clusterSyncWrite("rules.save", { rules }, t("nav.rules"),
+            { exclude: [clusterPanelMember()] });
+        }
+      }
+      return;
+    }
     const res = await api("POST", "/api/rules", rules);
     toast(res.msg || t("rules.save_success"));
     rulesData = Array.isArray(res.data) ? res.data : rules;
     renderRulesList();
     syncRulesJson();
+    /* 双面板轻融合（v2 B3）：本地保存成功后询问是否应用到全部在线成员 */
+    if (typeof clusterSyncWrite === "function") {
+      await clusterSyncWrite("rules.save", { rules }, t("nav.rules"));
+    }
   } catch (e) { toast(t("rules.save_failed", { error: e.message }), true); }
 }
 
@@ -2626,6 +2744,11 @@ function scheduleRulesAutoSave() {
 async function rulesAutoSaveNow(silent) {
   if (rulesMode !== "gui") throw new Error("json mode");
   try {
+    /* 成员面板：自动保存静默写成员（rpc），不弹全局应用询问（防高频打扰） */
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      await clusterRemoteSaveRules(rulesData);
+      return;
+    }
     const res = await api("POST", "/api/rules", rulesData);
     if (Array.isArray(res.data)) {
       rulesData = res.data;
@@ -3301,6 +3424,13 @@ async function switchWhitelistDomain(domain) {
 
 
 async function loadWhitelist() {
+  // 成员面板：白名单走 whitelist.list 只读视图（操作列提示去成员本机操作）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      await clusterRemoteLoadWhitelist();
+    } catch (e) { toast(t("whitelist.load_failed", { error: e.message }), true); }
+    return;
+  }
   try {
     // 默认域：仅官方适配器 → official；仅个人号或双开 → qq（双开时即使官方已连接也默认 qq）
     if (!wlDomainInit) {
@@ -3314,14 +3444,20 @@ async function loadWhitelist() {
     const data = Array.isArray(rawData) ? rawData : [];
     const tbody = document.querySelector("#wl-table tbody");
     tbody.innerHTML = data.length
-      ? data.map((b) => `<tr><td>${esc(b.qid)}</td><td>${esc(b.xbox)}</td>
+      ? data.map((b) => `<tr><td>${esc(b.qid)}</td><td>${esc(b.xbox)}</td><td>${esc(b.qq || "")}</td><td>${esc(b.verified || "")}</td>
           <td><button class="btn small danger wl-unbind-btn" data-qid="${esc(b.qid)}">${esc(t("whitelist.unbind_button"))}</button></td></tr>`).join("")
-      : `<tr><td colspan="3" style="color:var(--muted)">${esc(t("whitelist.empty"))}</td></tr>`;
+      : `<tr><td colspan="5" style="color:var(--muted)">${esc(t("whitelist.empty"))}</td></tr>`;
     api("GET", "/api/whitelist/domains").then(({ data: meta }) => _renderWhitelistDomainSwitch(meta)).catch(() => _renderWhitelistDomainSwitch(null));
   } catch (e) { toast(t("whitelist.load_failed", { error: e.message }), true); }
 }
 
 async function unbind(qq) {
+  // 成员面板：解绑走 whitelist.unbind rpc（成员本机同步事务）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (!await customConfirm(t("whitelist.unbind_confirm", { qq }))) return;
+    await clusterRemoteUnbindWhitelist(qq);
+    return;
+  }
   if (!await customConfirm(t("whitelist.unbind_confirm", { qq }))) return;
   try {
     const res = await api("DELETE", "/api/whitelist/" + encodeURIComponent(qq) + "?domain=" + wlDomain);
@@ -3487,6 +3623,17 @@ function markOverflowSpDescs() {
 async function loadSubplugins(opts) {
   const feedback = !!(opts && opts.feedback);
   if (feedback) toast(t("subplugins.refreshing"));
+  // 成员面板：精简卡片（启停/卸载/配置），数据走 subplugin.list rpc
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      await clusterRemoteLoadSubplugins();
+    } catch (e) {
+      toast(t("subplugins.load_failed", { error: e.message }), true);
+      const box = document.getElementById("sp-list");
+      if (box) box.innerHTML = `<div class="card glass empty-state error">${esc(t("subplugins.load_failed", { error: e.message }))}</div>`;
+    }
+    return;
+  }
   const generation = ++subpluginsGeneration;
   try {
     const [pluginsResult, configsResult] = await Promise.all([
@@ -3647,6 +3794,12 @@ function hydrateSubpluginIcons(box) {
 }
 
 async function reloadSingleSubplugin(name) {
+  // 成员面板：热重载目标成员（subplugin.reload rpc；本地 /reload 会打主服）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (!await customConfirm(t("subplugins.reload_one_confirm", { name }))) return;
+    await clusterRemoteReloadSubplugin(name);
+    return;
+  }
   if (!await customConfirm(t("subplugins.reload_one_confirm", { name }))) return;
   try {
     const res = await api("POST", `/api/subplugins/${encodeURIComponent(name)}/reload`);
@@ -3659,14 +3812,25 @@ async function reloadSingleSubplugin(name) {
 }
 
 async function toggleSubplugin(name, enable) {
+  // 成员面板：写目标成员 + 全局应用（排除自身）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemoteToggleSubplugin(name, enable);
+    return;
+  }
   try {
     const res = await api("POST", `/api/subplugins/${encodeURIComponent(name)}/toggle`, { enable });
     toast(res.msg || t("subplugins.op_success"));
     loadSubplugins();
+    if (typeof clusterSyncWrite === "function") await clusterSyncWrite("subplugin.toggle", { name, enable }, name);  // B3 全局应用通道
   } catch (e) { toast(t("subplugins.op_failed", { error: e.message }), true); loadSubplugins(); }
 }
 
 async function reloadSubplugins() {
+  // 成员面板：全部热重载走 subplugin.reload（空 name）rpc
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemoteReloadSubplugin("");
+    return;
+  }
   try {
     const res = await api("POST", "/api/subplugins/reload");
     toast(res.msg || t("subplugins.reload_complete"));
@@ -3676,6 +3840,11 @@ async function reloadSubplugins() {
 }
 
 async function uninstallPlugin(name) {
+  // 成员面板：远端卸载（预检/确认/全局应用由 cluster_pages 统一处理）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemoteUninstallSubplugin(name);
+    return;
+  }
   // 预检依赖：有可一并卸载的依赖时，弹窗询问是否连同卸载（列出具体依赖名）；
   // 存在反向依赖（其它子插件 requires 本插件）时警告其将无法加载
   let withDeps = false;
@@ -3707,17 +3876,31 @@ async function uninstallPlugin(name) {
     toast(res.msg || t("subplugins.uninstall_success"));
     loadSubplugins();
     loadCustomPages();
+    if (typeof clusterSyncWrite === "function") await clusterSyncWrite("subplugin.uninstall", { name }, name);  // B3 全局应用通道
   } catch (e) { toast(t("subplugins.uninstall_failed", { error: e.message }), true); }
 }
 
 
 function openInstallModal() {
+  // 成员面板：zip 中继受 rpc 载荷上限约束，安装提示随面板目标切换
+  const dropHint = document.getElementById("install-drop-desc");
+  if (dropHint) {
+    const member = (typeof clusterPanelMember === "function") ? clusterPanelMember() : "";
+    dropHint.textContent = member
+      ? t("subplugins.install_drop_desc_member", { server: member })
+      : t("subplugins.install_drop_desc");
+  }
   document.getElementById("install-modal").classList.add("show");
 }
 
 function uploadZip(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".zip")) { toast(t("subplugins.install_zip_only"), true); return; }
+  // 成员面板：zip 经 rpc 中继到目标成员安装（受 256KB 载荷上限约束）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    clusterRemoteInstallUpload(file);
+    return;
+  }
   const track = document.getElementById("up-progress-track");
   const bar = document.getElementById("up-progress-bar");
   track.style.display = "block";
@@ -3740,9 +3923,10 @@ function uploadZip(file) {
       if (data.code === 200 && data.data && data.data.task_id) {
         // 上传完成 → 安装转后台任务（依赖补全/热重载由任务窗展示进度）
         closeModal("install-modal");
-        watchMarketTask(data.data.task_id, t("subplugins.install_success"), (ok, task) => {
+        watchMarketTask(data.data.task_id, t("subplugins.install_success"), async (ok, task) => {
           const loaded = ok && task && task.result && task.result.loaded !== false;
           if (ok && !loaded) toast(t("subplugins.install_reload_hint"), true);
+          if (ok) await offerSubpluginInstallToCluster(file);
         });
       } else {
         toast(data.msg || t("subplugins.install_failed"), true);
@@ -3753,17 +3937,54 @@ function uploadZip(file) {
   xhr.send(form);
 }
 
+/** 主服安装成功后询问"应用到全局"：把同一 zip 分发到其余在线成员 */
+async function offerSubpluginInstallToCluster(file) {
+  try {
+    if (typeof clusterIsGateway !== "function" || !clusterIsGateway()) return;
+    if (typeof clusterSyncWrite !== "function") return;
+    if (!file || !(file instanceof File)) return;
+    // rpc 载荷上限 256KB（JSON+base64 后）：超限的大包不提供全局分发
+    if (file.size > 180 * 1024) {
+      toast(t("subplugins.install_global_too_large"), false);
+      return;
+    }
+    const dataB64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const b64 = String(reader.result || "").split(",")[1] || "";
+        resolve(b64);
+      };
+      reader.onerror = () => reject(new Error("read failed"));
+      reader.readAsDataURL(file);
+    });
+    await clusterSyncWrite("subplugin.install", { data_b64: dataB64 }, file.name);
+    loadSubplugins();
+  } catch (e) { /* 全局分发失败不回滚本机安装 */ }
+}
+
 async function installFromUrl() {
   const url = document.getElementById("install-url").value.trim();
   if (!url) { toast(t("subplugins.install_url_required"), true); return; }
+  // 成员面板：URL 直装经 rpc 中继到目标成员
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    const ok = await clusterMemberWrite("subplugin.install", { url }, t("subplugins.install_button"));
+    if (ok) {
+      closeModal("install-modal");
+      document.getElementById("install-url").value = "";
+      await clusterSyncWrite("subplugin.install", { url }, url, { exclude: [clusterPanelMember()] });
+      loadSubplugins();
+    }
+    return;
+  }
   try {
     const res = await api("POST", "/api/subplugins/install/url", { url });
     closeModal("install-modal");
     document.getElementById("install-url").value = "";
     // URL 下载 + 安装 + 依赖补全全在任务窗展示进度
-    watchMarketTask(res.data.task_id, t("subplugins.install_success"), (ok, task) => {
+    watchMarketTask(res.data.task_id, t("subplugins.install_success"), async (ok, task) => {
       const loaded = ok && task && task.result && task.result.loaded !== false;
       if (ok && !loaded) toast(t("subplugins.install_reload_hint"), true);
+      if (ok) await clusterSyncWrite("subplugin.install", { url }, url);
     });
   } catch (e) { toast(t("subplugins.install_failed", { error: e.message }), true); }
 }
@@ -3790,6 +4011,11 @@ function updateModalPluginName() {
 function uploadUpdateZip(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".zip")) { toast(t("subplugins.install_zip_only"), true); return; }
+  // 成员面板：更新包同样必须中继到目标服，严禁写本地
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    clusterRemoteInstallUpload(file);
+    return;
+  }
   const track = document.getElementById("update-progress-track");
   const bar = document.getElementById("update-progress-bar");
   track.style.display = "block";
@@ -3828,6 +4054,18 @@ function uploadUpdateZip(file) {
 async function updateFromUrl() {
   const url = document.getElementById("update-url").value.trim();
   if (!url) { toast(t("subplugins.install_url_required"), true); return; }
+  // 成员面板：URL 更新包中继到目标成员安装（subplugin.install rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      const ok = await clusterMemberWrite("subplugin.install", { url }, updateModalPluginName() || url, 30);
+      if (ok) {
+        closeModal("update-modal");
+        document.getElementById("update-url").value = "";
+        loadSubplugins();
+      }
+    } catch (e) { toast(t("subplugins.update_failed", { name: updateModalPluginName() }) + " (" + (e.message || "") + ")", true); }
+    return;
+  }
   try {
     const res = await api("POST", "/api/subplugins/install/url", { url });
     closeModal("update-modal");
@@ -3879,6 +4117,26 @@ async function openFilesModal(name) {
 async function refreshFileList() {
   const box = document.getElementById("file-browser");
   box.innerHTML = `<div style="color:var(--muted);padding:12px">${esc(t("subplugins.files_loading"))}</div>`;
+  // 成员面板：文件清单来自目标成员（subplugin.files rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      const data = await clusterRemoteLoadFiles(editingPlugin);
+      box.innerHTML = data.length
+        ? data.map((f) => `<div class="file-item">
+          <span class="fname">${esc(f.path)}</span>
+          <span style="display:flex;align-items:center;gap:10px;flex-shrink:0">
+            <span class="fsize">${fmtSize(f.size)}</span>
+            ${f.editable
+              ? `<button class="btn small ghost file-edit-btn" data-path="${esc(f.path)}">${esc(t("subplugins.files_edit_button"))}</button>`
+              : `<span class="tag gray">${esc(t("subplugins.files_not_editable"))}</span>`}
+          </span>
+        </div>`).join("")
+        : `<div style="color:var(--muted);padding:12px">${esc(t("subplugins.files_empty"))}</div>`;
+    } catch (e) {
+      box.innerHTML = `<div style="color:var(--red);padding:12px">${esc(e.message)}</div>`;
+    }
+    return;
+  }
   try {
     const { data: rawData } = await api("GET", `/api/subplugins/${encodeURIComponent(editingPlugin)}/files`);
     const data = Array.isArray(rawData) ? rawData : [];
@@ -3905,9 +4163,17 @@ function backToFileList() {
 }
 
 async function openFileEditor(path) {
+  let data;
   try {
-    const { data } = await api("GET",
-      `/api/subplugins/${encodeURIComponent(editingPlugin)}/file?path=${encodeURIComponent(path)}`);
+    // 成员面板：文件内容来自目标成员（subplugin.file.get rpc，≤180KB）
+    if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+      data = await clusterRemoteReadFile(editingPlugin, path);
+    } else {
+      const res = await api("GET",
+        `/api/subplugins/${encodeURIComponent(editingPlugin)}/file?path=${encodeURIComponent(path)}`);
+      data = res.data;
+    }
+    if (!data || typeof data.content !== "string") throw new Error("no content");
     document.getElementById("file-browser").style.display = "none";
     document.getElementById("file-editor-wrap").style.display = "block";
     setEditorLive("file-editor-host", true);
@@ -3934,6 +4200,14 @@ async function openFileEditor(path) {
 async function saveEditingFile() {
   const path = document.getElementById("editing-path").textContent;
   const content = document.getElementById("file-editor").value;
+  // 成员面板：保存到目标成员（subplugin.file.set rpc，≤180KB）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      const ok = await clusterRemoteSaveFile(editingPlugin, path, content);
+      if (ok) toast(t("subplugins.files_save_success"));
+    } catch (e) { toast(t("subplugins.files_save_failed", { error: e.message }), true); }
+    return;
+  }
   try {
     const res = await api("POST",
       `/api/subplugins/${encodeURIComponent(editingPlugin)}/file?path=${encodeURIComponent(path)}`, { content });
@@ -4002,10 +4276,16 @@ function customIconHtml(icon) {
 
 async function loadCustomPages() {
   let pages = [];
-  try {
-    const { data } = await api("GET", "/api/custom_pages");
-    pages = Array.isArray(data) ? data : [];
-  } catch (e) { pages = []; }
+  // 成员面板：自定义页面来自子插件本机注册且其 API 无法代理——一律清空
+  // （显示主服页面会导致「看着是成员、实际操作主服」的错位）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    pages = [];
+  } else {
+    try {
+      const { data } = await api("GET", "/api/custom_pages");
+      pages = Array.isArray(data) ? data : [];
+    } catch (e) { pages = []; }
+  }
 
   const nav_ = document.getElementById("custom-nav");
   if (nav_) {
@@ -4207,11 +4487,17 @@ function setLogPaused(paused) {
 
 async function initLogs() {
   closeLogStream();
+  if (typeof stopMemberLogPolling === "function") stopMemberLogPolling();
   const generation = logGeneration;
   resetLogView();
   renderLogChips();
   const status = document.getElementById("log-status");
   if (status) status.textContent = t("logs.status_connecting");
+  // 成员面板：SSE 仅本服；改走 logs.tail 轮询（末条签名增量，5s 一轮）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await startMemberLogPolling();
+    return;
+  }
   try {
     const { data } = await api("GET", "/api/logs");
     if (generation !== logGeneration || currentPage !== "logs") return;
@@ -4294,6 +4580,19 @@ async function loadPipPackages() {
   const grid = document.getElementById("pip-packages-grid");
   if (cfgBox) cfgBox.innerHTML = '<div class="empty-state">' + esc(t("common.loading_config")) + '</div>';
   if (grid) grid.innerHTML = '<div class="empty-state">' + esc(t("common.loading_config")) + '</div>';
+
+  // 成员面板：包清单走 pip.list rpc；本服 pip 配置卡不适用（禁改键含 pip 段）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (cfgBox) cfgBox.innerHTML = "";
+    try {
+      await clusterRemoteLoadPip();
+    } catch (e) {
+      pipPackagesCache = [];
+      renderPipTable([]);
+      toast(t("pip_page.config_load_failed", { error: e.message }), true);
+    }
+    return;
+  }
 
   try {
     const { data: cfg } = await api("GET", "/api/pip/config");
@@ -4387,6 +4686,14 @@ async function pipInstall() {
   const packages = val.split(/[\s,]+/).filter(Boolean);
   if (!packages.length) { toast(t("pip_page.input_empty"), true); return; }
   if (input) input.value = "";
+  // 成员面板：安装到目标成员（rpc 后台执行，回执超时属预期，以清单为准）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemotePipInstall(packages);
+    return;
+  }
+  // B3 全局应用通道：先询问是否同步成员（成员侧各自后台线程安装，与本地任务并行；
+  // 成员安装耗时可能超过 rpc 窗口，回执超时属预期，最终以 pip 跨服清单为准）
+  if (typeof clusterSyncWrite === "function") await clusterSyncWrite("pip.install", { packages }, packages.join("、"));
   try {
     const { data } = await api("POST", "/api/pip/install", { packages });
     if (data && data.task_id) {
@@ -4400,10 +4707,16 @@ async function pipInstall() {
 
 async function pipUninstall(name) {
   if (!await customConfirm(t("pip_page.uninstall_confirm", { package: name }))) return;
+  // 成员面板：从目标成员卸载
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemotePipUninstall(name);
+    return;
+  }
   try {
     const res = await api("POST", "/api/pip/uninstall", { package: name });
     toast(res.msg || t("pip_page.uninstall_success"));
     loadPipPackages();
+    if (typeof clusterSyncWrite === "function") await clusterSyncWrite("pip.uninstall", { package: name }, name);  // B3 全局应用通道
   } catch (e) { toast(t("pip_page.uninstall_failed", { error: e.message }), true); }
 }
 
@@ -4607,6 +4920,26 @@ async function executeReloadNow() {
   if (!reloadPromptState) return;
   const nowBtn = document.getElementById("reload-prompt-now");
   const laterBtn = document.getElementById("reload-prompt-later");
+  // 成员面板：子插件重载走 rpc；全服重载是 gateway-global，禁用
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (!reloadPromptState.subpluginName) {
+      closeReloadPrompt();
+      toast(t("clusterui.nodescope_global_forbidden"), true);
+      return;
+    }
+    nowBtn.textContent = t("reload_prompt.reloading");
+    nowBtn.disabled = true;
+    laterBtn.disabled = true;
+    const ok = await clusterRemoteReloadSubplugin(reloadPromptState.subpluginName);
+    nowBtn.textContent = ok ? t("reload_prompt.reload_success") : t("reload_prompt.reload_failed");
+    if (ok) localStorage.removeItem("lumen_pending_reload");
+    setTimeout(() => {
+      closeReloadPrompt();
+      nowBtn.disabled = false;
+      laterBtn.disabled = false;
+    }, 1200);
+    return;
+  }
   nowBtn.textContent = t("reload_prompt.reloading");
   nowBtn.disabled = true;
   laterBtn.disabled = true;
@@ -4651,6 +4984,11 @@ async function autoInstallDeps() {
   const name = editingDepsPlugin;
   if (!name) return;
   closeModal("install-deps-modal");
+  // 成员面板：依赖装到目标成员（subplugin.deps.install rpc，后台执行）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    await clusterRemoteInstallDeps(name);
+    return;
+  }
   try {
     const { data } = await api("POST", "/api/subplugins/" + encodeURIComponent(name) + "/install-deps");
     if (data && data.task_id) {
@@ -4700,12 +5038,30 @@ function scrollToConfigSection(key) {
   if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+/* 配置分区导航：按表单实际渲染出的分区动态生成（含标题，来自 config_labels.*.section），
+   不再硬编码分区清单——新增/删除配置分区时导航自动跟随 */
+function buildConfigNav() {
+  const nav = document.getElementById("config-nav");
+  if (!nav) return;
+  nav.innerHTML = "";
+  document.querySelectorAll("#config-form > .section[id^='config-section-']").forEach((sec) => {
+    const key = sec.id.slice("config-section-".length);
+    const heading = sec.querySelector("h3");
+    const btn = document.createElement("button");
+    btn.className = "config-nav-btn";
+    btn.dataset.target = key;
+    btn.textContent = heading ? heading.textContent : key;
+    btn.addEventListener("click", () => scrollToConfigSection(key));
+    nav.appendChild(btn);
+  });
+}
+
 function initConfigNavSpy() {
   if (configNavObserver) { configNavObserver.disconnect(); configNavObserver = null; }
   const nav = document.getElementById("config-nav");
   if (!nav) return;
   const buttons = nav.querySelectorAll(".config-nav-btn");
-  const keys = ["connection", "sync", "chat", "whitelist", "regex_engine", "webui", "background", "language", "pip", "commands", "marketplace", "updates"];
+  const keys = Array.from(buttons).map((b) => b.dataset.target).filter(Boolean);
   const sections = keys
     .map((k) => document.getElementById("config-section-" + k))
     .filter(Boolean);
@@ -4905,6 +5261,8 @@ async function updateFromMarketCard(marketId) {
 }
 
 async function loadMarketplacePage() {
+  // 市场安装落在本服 = gateway-global：导航已隐藏，此处兜底防直达路由
+  if (typeof nodeScopeGuard === "function" && nodeScopeGuard("marketplace")) return;
   const status = document.getElementById("marketplace-status");
   const list = document.getElementById("marketplace-list");
   status.textContent = t("marketplace.loading_config");
@@ -5078,14 +5436,29 @@ function watchMarketTask(taskId, successMessage, onDone) {
 }
 
 async function installMarketPlugin(marketId, version) {
+  if (nodeScopeGuard("marketplace")) return;   // 市场任务无 rpc 通道 = gateway-global
   if (!await customConfirm(t("marketplace.install_confirm", { id: marketId }))) return;
   try {
     toast(t("marketplace.installing"));
     const payload = { id: marketId };
     if (version) payload.version = version;
     const res = await api("POST", "/api/market/install", payload);
-    watchMarketTask(res.data.task_id, t("marketplace.install_success"));
+    watchMarketTask(res.data.task_id, t("marketplace.install_success"), (ok, task) => {
+      if (ok) marketOfferClusterApply(task);
+    });
   } catch (e) { toast(e.message || t("marketplace.install_failed"), true); }
+}
+
+/* 市场安装成功后：询问是否同步安装到选定成员。
+   成员各自按同一 download_url 下载并校验 sha256（不重传字节，绕开
+   rpc 256KB 载荷上限）；多服时弹多选，单服退化为确认框。 */
+async function marketOfferClusterApply(task) {
+  if (typeof clusterApplyToMembers !== "function") return;
+  const result = (task && task.result) || {};
+  const url = result.download_url || "";
+  if (!url) return;   // 老后端 / 依赖递归安装无 URL：静默跳过
+  const label = result.name || result.market_id || "subplugin";
+  await clusterApplyToMembers("subplugin.install", { url, sha256: result.sha256 || "" }, label);
 }
 
 let marketDetailCurrent = null;
@@ -5274,6 +5647,7 @@ async function submitReport(marketId, reason, contact) {
 }
 
 async function checkMarketUpdates() {
+  if (nodeScopeGuard("marketplace")) return;   // 市场任务 = gateway-global
   try {
     toast(t("marketplace.checking"));
     const res = await api("POST", "/api/market/check", {});
@@ -5465,6 +5839,7 @@ async function updateSpuFromCard(btn) {
 }
 
 async function updateAllSubplugins() {
+  if (nodeScopeGuard("marketplace")) return;   // 市场任务 = gateway-global
   if (!updateCenterState || !updateCenterState.pending.length) return;
   const count = updateCenterState.pending.length;
   if (!await customConfirm(t("marketplace.update_all_confirm", { count }))) return;
@@ -5501,6 +5876,8 @@ function openUpdateFlow(name) {
   const cached = subpluginMarketCache[name] || {};
   // 非市场来源没有市场更新可选：直接进入手动更新弹窗
   if (!cached.market) { openUpdateModal(name); return; }
+  // 市场更新 = gateway-global：成员面板下不进入市场更新流程（手动更新仍可用）
+  if (typeof nodeScopeGuard === "function" && nodeScopeGuard("marketplace")) { openUpdateModal(name); return; }
   const modal = document.getElementById("update-choice-modal");
   if (modal) {
     modal.dataset.pluginName = name;
@@ -5650,6 +6027,7 @@ function selectMarketVersion(version) {
 }
 
 async function applyMarketUpdate() {
+  if (nodeScopeGuard("marketplace")) return;   // 市场更新任务 = gateway-global
   if (!marketUpdateState || !marketUpdateState.selectedVersion) return;
   const name = marketUpdateState.name;
   const version = marketUpdateState.selectedVersion;
@@ -5662,6 +6040,7 @@ async function applyMarketUpdate() {
 }
 
 async function updateSubpluginDependencies(name) {
+  if (nodeScopeGuard("marketplace")) return;   // 市场更新依赖任务 = gateway-global
   if (!await customConfirm(t("marketplace.deps_update_confirm", { name }))) return;
   try {
     const res = await api("POST", `/api/subplugins/${encodeURIComponent(name)}/update-deps`, {});
@@ -5676,6 +6055,7 @@ async function updateSubpluginDependencies(name) {
 let depsModalPlugin = "";
 
 async function installSubpluginRequirements(name) {
+  if (nodeScopeGuard("marketplace")) return;   // 市场依赖补装任务 = gateway-global
   depsModalPlugin = name;
   document.getElementById("deps-sources-modal").classList.add("show");
   await refreshDepsSources(name);
@@ -5695,12 +6075,22 @@ async function refreshDepsSources(name) {
   if (!body) return;
   body.innerHTML = `<p style="margin:0;color:var(--muted)">${esc(t("subplugins.deps_loading"))}</p>`;
   let data;
-  try {
-    const res = await api("GET", `/api/subplugins/${encodeURIComponent(name)}/deps-sources`);
-    data = res.data || {};
-  } catch (e) {
-    body.innerHTML = `<p style="margin:0;color:var(--red)">${esc(e.message || t("subplugins.deps_load_failed"))}</p>`;
-    return;
+  // 成员面板：探测目标成员的依赖来源（subplugin.deps.sources rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      data = await clusterRemoteLoadDepsSources(name) || {};
+    } catch (e) {
+      body.innerHTML = `<p style="margin:0;color:var(--red)">${esc(e.message || t("subplugins.deps_load_failed"))}</p>`;
+      return;
+    }
+  } else {
+    try {
+      const res = await api("GET", `/api/subplugins/${encodeURIComponent(name)}/deps-sources`);
+      data = res.data || {};
+    } catch (e) {
+      body.innerHTML = `<p style="margin:0;color:var(--red)">${esc(e.message || t("subplugins.deps_load_failed"))}</p>`;
+      return;
+    }
   }
   if (depsModalPlugin !== name) return;
   const spDeps = Array.isArray(data.subplugins) ? data.subplugins : [];
@@ -5737,7 +6127,9 @@ function renderDepsRow(dep, kind) {
     `<span class="update-choice-info"><span class="update-choice-name">${esc(label)}</span>` +
     `<span class="update-choice-desc">${esc(desc)}</span></span></button>`;
   const ways = [];
-  if (kind === "subplugin" && dep.in_market) {
+  // 成员面板：市场安装任务无 rpc 通道，不提供市场方式卡（防止「看着是成员、装到主服」）
+  const memberPanel = (typeof clusterPanelMember === "function" && clusterPanelMember());
+  if (kind === "subplugin" && dep.in_market && !memberPanel) {
     ways.push(card("market", "market", DEPS_SVG_MARKET,
       t("subplugins.deps_via_market"), t("subplugins.deps_via_market_desc")));
   }
@@ -5766,7 +6158,11 @@ function renderDepsRow(dep, kind) {
 async function dispatchDepsWay(way, kind, dep, url, btnEl) {
   const name = depsModalPlugin;
   if (!name) return;
+  // 成员面板：link（子插件 zip）走 subplugin.install rpc；endstone 依赖走
+  // subplugin.deps.endstone rpc；market 方式无 rpc 通道（renderDepsRow 已隐藏）
+  const memberPanel = (typeof clusterPanelMember === "function" && clusterPanelMember());
   if (way === "market") {
+    if (nodeScopeGuard("marketplace")) { btnEl.disabled = false; return; }
     // 市场方式走 install-requirements：自动补装全部可从市场获取的依赖并
     // 热重载；onDone 校验任务 result，部分缺失时如实警示（修复假成功）
     try {
@@ -5786,6 +6182,16 @@ async function dispatchDepsWay(way, kind, dep, url, btnEl) {
   if (way === "link") {
     if (!url) return;
     if (kind === "endstone") {
+      if (memberPanel) {
+        try {
+          btnEl.disabled = true;
+          toast(t("subplugins.deps_downloading"));
+          const ok = await clusterRemoteEndstoneDep({ url });
+          if (ok) await refreshDepsSources(name);
+        } catch (e) { toast(e.message || t("subplugins.es_save_failed"), true); }
+        btnEl.disabled = false;
+        return;
+      }
       try {
         btnEl.disabled = true;
         toast(t("subplugins.deps_downloading"));
@@ -5796,6 +6202,15 @@ async function dispatchDepsWay(way, kind, dep, url, btnEl) {
       } catch (e) { toast(e.message || t("subplugins.es_save_failed"), true); }
       btnEl.disabled = false;
     } else {
+      if (memberPanel) {
+        try {
+          btnEl.disabled = true;
+          const ok = await clusterMemberWrite("subplugin.install", { url }, dep && dep.display || url, 30);
+          if (ok) await refreshDepsSources(name);
+        } catch (e) { toast(e.message || t("subplugins.install_failed", { error: e.message }), true); }
+        btnEl.disabled = false;
+        return;
+      }
       try {
         btnEl.disabled = true;
         // URL 下载 + 安装 + 依赖补全走任务进度窗（与其他安装入口一致）
@@ -5824,6 +6239,9 @@ async function dispatchDepsWay(way, kind, dep, url, btnEl) {
 /* Endstone 依赖落盘成功后：询问是否立即全服热重载（等同 /reload）。
    确认 → 后台执行 + waitForWebuiRecovery 轮询恢复并自动刷新页面 */
 async function promptEsReload() {
+  // 服务器重载 = gateway-global（HANDOVER §7.1）：成员面板下禁用，
+  // Endstone 依赖已落盘到成员，重载请到成员本机或主服面板操作
+  if (nodeScopeGuard("serverReload")) return;
   const yes = await customConfirm(t("subplugins.es_reload_prompt"));
   if (!yes) { toast(t("subplugins.es_reload_later"), false); return; }
   try {
@@ -5837,6 +6255,11 @@ async function promptEsReload() {
 function uploadDepsSpZip(file) {
   if (!file) return;
   if (!file.name.toLowerCase().endsWith(".zip")) { toast(t("subplugins.install_zip_only"), true); return; }
+  // 成员面板：依赖补全包也须在目标服安装（否则会装到主服）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    clusterRemoteInstallUpload(file);
+    return;
+  }
   const form = new FormData();
   form.append("file", file);
   const xhr = new XMLHttpRequest();
@@ -5868,6 +6291,24 @@ function uploadDepsEsFile(file) {
   if (!lower.endsWith(".whl") && !lower.endsWith(".zip")) { toast(t("subplugins.es_file_only"), true); return; }
   const name = depsModalPlugin;
   if (!name) return;
+  // 成员面板：Endstone 依赖落盘到目标成员（subplugin.deps.endstone rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (file.size > 180 * 1024) {
+      toast(t("subplugins.install_remote_zip_too_large", { server: clusterPanelMember() }), true);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const dataB64 = String(reader.result || "").split(",")[1] || "";
+        const ok = await clusterRemoteEndstoneDep({ data_b64: dataB64, filename: file.name });
+        if (ok) await refreshDepsSources(name);
+      } catch (e) { toast(e.message || t("subplugins.es_save_failed"), true); }
+    };
+    reader.onerror = () => toast(t("subplugins.es_save_failed"), true);
+    reader.readAsDataURL(file);
+    return;
+  }
   const form = new FormData();
   form.append("file", file);
   const xhr = new XMLHttpRequest();
@@ -5899,6 +6340,11 @@ document.addEventListener("change", (e) => {
 async function checkFrameworkUpdate() {
   const content = document.getElementById("framework-update-content");
   if (!content) return;
+  // 框架更新 = gateway-global：成员代理面板下直接禁用（不打主服接口）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    content.textContent = t("clusterui.nodescope_framework_hint");
+    return;
+  }
   content.textContent = t("marketplace.framework_checking");
   try {
     const res = await api("GET", "/api/updates/check");
@@ -5931,6 +6377,7 @@ async function checkFrameworkUpdate() {
 let frameworkStagedVersion = ""; // 已暂存待热重载的目标版本（用于恢复判定与确认文案）
 
 async function reloadFrameworkUpdate() {
+  if (nodeScopeGuard("frameworkUpdate")) return;   // 框架热重载 = gateway-global
   const version = frameworkStagedVersion || "?";
   if (!await customConfirm(t("marketplace.framework_reload_confirm", { version }))) return;
   try {
@@ -6026,6 +6473,7 @@ function waitForWebuiRecovery(taskId) {
 }
 
 async function applyFrameworkUpdate() {
+  if (nodeScopeGuard("frameworkUpdate")) return;   // 框架更新 = gateway-global
   if (!await customConfirm(t("marketplace.framework_apply_confirm"))) return;
   const content = document.getElementById("framework-update-content");
   if (content) content.textContent = t("marketplace.framework_applying");
@@ -6083,6 +6531,7 @@ let configPane = "basic";   // basic | connections | filter
 
 const ADAPTER_WIFI_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/></svg>';
 const ADAPTER_BOT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1" fill="currentColor"/><circle cx="9" cy="14" r="1" fill="currentColor"/><circle cx="15" cy="14" r="1" fill="currentColor"/></svg>';
+const ADAPTER_CLUSTER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="7" rx="2"/><path d="M2 12h20"/><rect x="2" y="15" width="20" height="7" rx="2"/><circle cx="6" cy="5.5" r="0.5" fill="currentColor"/><circle cx="6" cy="18.5" r="0.5" fill="currentColor"/></svg>';
 const ADAPTER_GEAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
 const ADAPTER_PEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>';
 
@@ -6105,6 +6554,14 @@ function setConfigPane(pane) {
 }
 
 async function loadConnections() {
+  // 成员面板（gateway 选中成员）：连接页渲染该成员的"集群设置"远程视图，
+  // 不再误显主服本地的连接配置（读远程、写远程，均经 node.* rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (typeof clusterRemoteLoadConnections === "function") {
+      await clusterRemoteLoadConnections();
+      return;
+    }
+  }
   try {
     const res = await api("GET", "/api/connections");
     const d = res.data || {};
@@ -6120,8 +6577,15 @@ function adapterStatusOf(id) {
   return connectionsStatus.find((s) => String(s.id) === String(id)) || {};
 }
 
-/** 卡片右下角端点信息：qqofficial 显示 AppID，正向显示端口，反向显示监听 URL */
+/** 卡片右下角端点信息：集群卡片显示角色与服名，qqofficial 显示 AppID 等 */
 function adapterEndpointInfo(a) {
+  if (a.type === "cluster") {
+    const role = String(a.role || "standalone");
+    const sn = String(a.server_name || "").trim();
+    if (role === "standalone") return { configured: false, text: t("connections.cluster_card_role_standalone") };
+    if (!sn) return { configured: false, text: t("connections.unconfigured") };
+    return { configured: true, text: (role === "gateway" ? t("connections.cluster_card_role_gateway") : t("connections.cluster_card_role_member")) + " · " + sn };
+  }
   if (a.type === "qqofficial") {
     const appId = String(a.app_id || "").trim();
     const secret = String(a.app_secret || "").trim();
@@ -6143,29 +6607,64 @@ function adapterEndpointInfo(a) {
 function renderAdapterCards() {
   const wrap = document.getElementById("adapter-cards");
   if (!wrap) return;
-  if (!connectionsData.length) {
-    wrap.innerHTML = `<div class="empty-state">${esc(t("connections.empty"))}</div>`;
+  // member 角色（本服面板）：QQ 收发统一由主服中继，隐藏 QQ 适配器卡片与
+  // 添加入口，仅显示多服集群卡片（其余多余适配器不再出现）
+  const memberRole = typeof clusterIsMember === "function" && clusterIsMember();
+  const addBtn = document.getElementById("adapter-add-btn");
+  if (addBtn) addBtn.style.display = memberRole ? "none" : "";
+  const visible = memberRole
+    ? connectionsData.filter((a) => String(a.type) === "cluster")
+    : connectionsData;
+  if (!visible.length) {
+    wrap.innerHTML = `<div class="empty-state">${esc(memberRole ? t("connections.member_role_empty") : t("connections.empty"))}</div>`;
     return;
   }
-  wrap.innerHTML = connectionsData.map((a) => {
+  wrap.innerHTML = visible.map((a) => {
     const st = adapterStatusOf(a.id);
-    const isBot = a.type === "astrbot";
     const isQQOfficial = a.type === "qqofficial";
+    const isCluster = a.type === "cluster";
     const forward = Number(a.ws_type || 0) === 0;
     const ep = adapterEndpointInfo(a);
-    const typeLabel = isQQOfficial ? " · " + t("dashboard.conn_type_qqofficial") : (isBot ? " · " + t("dashboard.conn_type_astrbot") : "");
-    const tagText = ep.configured
-      ? (isQQOfficial ? t("connections.type_qqofficial") : (forward ? t("connections.ws_forward") : t("connections.ws_reverse")))
-      : t("connections.unconfigured");
-    let statusCls, statusText;
-    if (!a.enabled) { statusCls = "off"; statusText = t("connections.disabled"); }
-    else if (st.connected) { statusCls = "on"; statusText = t("connections.connected"); }
-    else { statusCls = "on"; statusText = t("connections.enabled"); }
-    const iconCls = isQQOfficial ? "qq" : (isBot ? "bot" : "wifi");
+    let typeLabel, tagText, iconCls, iconSvg, statusCls, statusText;
+    if (isCluster) {
+      // 集群卡片：无 bot 连接，运行态取 /api/cluster/state 轮询快照
+      const role = String(a.role || "standalone");
+      tagText = role === "gateway" ? t("connections.cluster_card_role_gateway")
+        : role === "member" ? t("connections.cluster_card_role_member")
+        : t("connections.cluster_card_role_standalone");
+      typeLabel = " · " + t("connections.type_cluster");
+      const clusterConnected = !!(CLUSTER_STATE && CLUSTER_STATE.connected);
+      if (a.enabled === false) {
+        statusCls = "off"; statusText = t("connections.disabled");
+      } else if (role === "standalone") {
+        statusCls = "off"; statusText = t("connections.cluster_card_role_standalone");
+      } else if (clusterConnected) {
+        statusCls = "on"; statusText = t("connections.connected");
+      } else {
+        statusCls = "on"; statusText = t("connections.enabled");
+      }
+      iconCls = "cluster";
+      iconSvg = ADAPTER_CLUSTER_SVG;
+    } else {
+      typeLabel = isQQOfficial ? " · " + t("dashboard.conn_type_qqofficial") : "";
+      tagText = ep.configured
+        ? (isQQOfficial ? t("connections.type_qqofficial") : (forward ? t("connections.ws_forward") : t("connections.ws_reverse")))
+        : t("connections.unconfigured");
+      if (!a.enabled) { statusCls = "off"; statusText = t("connections.disabled"); }
+      else if (st.connected) { statusCls = "on"; statusText = t("connections.connected"); }
+      else { statusCls = "on"; statusText = t("connections.enabled"); }
+      iconCls = isQQOfficial ? "qq" : "wifi";
+      iconSvg = isQQOfficial ? ADAPTER_BOT_SVG : ADAPTER_WIFI_SVG;
+    }
+    const cardDisabled = isCluster ? a.enabled === false : !a.enabled;
+    // gateway 角色的集群卡片提供 token 重生成入口（v2：原接入卡迁移至此）
+    const clusterTokenBtn = (isCluster && a.enabled !== false && String(a.role) === "gateway")
+      ? `<button class="btn small ghost adapter-cluster-token-btn" onclick="clusterRegenToken()">${esc(t("clusterui.token_regen_button"))}</button>`
+      : "";
     return `
-<div class="adapter-card ${a.enabled ? "" : "disabled"}">
+<div class="adapter-card ${cardDisabled ? "disabled" : ""}">
   <div class="adapter-card-top">
-    <span class="adapter-icon ${iconCls}">${isBot || isQQOfficial ? ADAPTER_BOT_SVG : ADAPTER_WIFI_SVG}</span>
+    <span class="adapter-icon ${iconCls}">${iconSvg}</span>
     <span class="adapter-title">
       <span class="adapter-name" title="${esc(a.name)}">${esc(a.name)}</span>
       <span class="adapter-type-tag ${ep.configured ? "" : "unconfigured"}">${esc(tagText)}${esc(typeLabel)}</span>
@@ -6176,6 +6675,7 @@ function renderAdapterCards() {
   <div class="adapter-card-bottom">
     <span class="adapter-status ${statusCls}">${esc(statusText)}</span>
     <span class="adapter-endpoint ${ep.configured ? "" : "unconfigured"}" title="${esc(ep.text)}">${esc(ep.text)}</span>
+    ${clusterTokenBtn}
   </div>
 </div>`;
   }).join("");
@@ -6186,6 +6686,7 @@ function openAddAdapterModal() {
 }
 
 async function createAdapter(type) {
+  if (nodeScopeGuard("connectionsWrite")) return;  // 连接增删改 = gateway-global
   try {
     const res = await api("POST", "/api/connections", { type });
     const created = (res.data || {});
@@ -6277,6 +6778,7 @@ function pickAeSelect(item) {
   });
   if (id === "ae-ws-type") onAdapterWsTypeChange();
   if (id === "ae-host") onAdapterHostChange();
+  if (id === "ae-role") onAdapterRoleChange();
 }
 
 // 点击空白处 / Esc 关闭全部自定义下拉
@@ -6331,6 +6833,181 @@ function onAdapterHostChange() {
   }
 }
 
+/* 集群卡片编辑弹窗：role 下拉驱动字段联动显隐（gateway/member 各见其位） */
+function clusterRoleOptions() {
+  return [
+    { value: "standalone", name: t("config.cluster_role_options.standalone") },
+    { value: "gateway", name: t("config.cluster_role_options.gateway") },
+    { value: "member", name: t("config.cluster_role_options.member") },
+  ];
+}
+
+function onAdapterRoleChange() {
+  const sel = document.getElementById("ae-role");
+  if (!sel) return;
+  const role = String(sel.dataset.value || "standalone");
+  showAeField("ae-cluster-listen-row", role === "gateway");
+  showAeField("ae-cluster-member-timeout-row", role === "gateway");
+  showAeField("ae-cluster-gateway-url-row", role === "member");
+  showAeField("ae-cluster-degrade-row", role === "member");
+  showAeField("ae-cluster-member-webui-row", role === "member");
+  // 群路由仅 gateway 角色生效（出站扇出在主服侧解析），其余角色隐藏
+  showAeField("ae-cluster-routing-row", role === "gateway");
+}
+
+/* 群路由按服行编辑（gateway 集群卡片）：状态存 clusterRoutingRows，DOM 增删行 */
+let clusterRoutingRows = [];
+
+function addRoutingRow() {
+  clusterRoutingRows.push({ server: "", groups: "" });
+  renderRoutingRows();
+}
+
+function removeRoutingRow(btn) {
+  const row = btn.closest(".ae-routing-row");
+  const idx = Number(row.dataset.idx);
+  if (Number.isFinite(idx)) clusterRoutingRows.splice(idx, 1);
+  renderRoutingRows();
+}
+
+/* 输入即同步回状态（切行增删不丢已填内容） */
+function syncRoutingRowsFromDom() {
+  document.querySelectorAll("#ae-routing-rows .ae-routing-row").forEach((row) => {
+    const idx = Number(row.dataset.idx);
+    if (!Number.isFinite(idx) || !clusterRoutingRows[idx]) return;
+    clusterRoutingRows[idx].server = row.querySelector(".ae-routing-server").value;
+    clusterRoutingRows[idx].groups = row.querySelector(".ae-routing-groups").value;
+  });
+}
+
+function renderRoutingRows() {
+  const box = document.getElementById("ae-routing-rows");
+  if (!box) return;
+  box.innerHTML = clusterRoutingRows.map((r, i) => `
+    <div class="ae-routing-row" data-idx="${i}">
+      <input type="text" class="ae-routing-server" placeholder="${esc(t("connections.routing_server_ph"))}" value="${esc(r.server)}" oninput="syncRoutingRowsFromDom()">
+      <span class="ae-routing-arrow">→</span>
+      <input type="text" class="ae-routing-groups" placeholder="${esc(t("connections.routing_groups_ph"))}" value="${esc(r.groups)}" oninput="syncRoutingRowsFromDom()">
+      <button type="button" class="btn small ghost ae-routing-del" onclick="removeRoutingRow(this)">✕</button>
+    </div>`).join("");
+}
+
+function aeSwitchRow(labelText, inputId, checked, hint) {
+  const hintHtml = hint ? `<div class="ae-switch-sub">${esc(hint)}</div>` : "";
+  return `<div class="ae-switch-row">
+  <div class="ae-switch-info">
+    <div class="ae-switch-label">${esc(labelText)}</div>${hintHtml}
+  </div>
+  <div class="switch"><input type="checkbox" id="${esc(inputId)}" ${checked ? "checked" : ""}>
+  <label class="track" for="${esc(inputId)}"></label></div>
+</div>`;
+}
+
+function openEditClusterModal(a) {
+  const role = String(a.role || "standalone");
+  const roleName = clusterRoleOptions().find((o) => o.value === role);
+  // 后端返回等长 * 掩码；提交时后端识别掩码并保留原值
+  const tokenMasked = a.token || "";
+  // v1.2：群服互通（服务器级）从 QQ 适配器卡片迁入集群卡片；群路由（gateway 专属）
+  const sync = a.sync || {};
+  const syncRows = Object.keys(sync).map((k) => syncFieldRow(k, sync[k])).join("");
+  const routing = (a.routing && typeof a.routing === "object") ? a.routing : {};
+  const byServer = (routing.by_server && typeof routing.by_server === "object") ? routing.by_server : {};
+  clusterRoutingRows = Object.keys(byServer).map((sname) => ({ server: sname, groups: Array.isArray(byServer[sname]) ? byServer[sname].join(",") : String(byServer[sname] || "") }));
+  document.getElementById("adapter-edit-body").innerHTML = `
+<div class="ae-head">
+  <span class="adapter-icon cluster">${ADAPTER_CLUSTER_SVG}</span>
+  <div class="ae-head-main">
+    <div class="ae-head-title">
+      <span class="ae-head-name" id="ae-name-text" title="${esc(a.name)}">${esc(a.name)}</span>
+      <button class="adapter-pen" title="${esc(t("connections.rename"))}" onclick="adapterNameEdit()">${ADAPTER_PEN_SVG}</button>
+      <span class="ae-name-edit" id="ae-name-edit">
+        <input type="text" id="ae-name-input" maxlength="64" placeholder="${esc(t("connections.name_placeholder"))}" value="${esc(a.name)}"
+               onkeydown="if(event.key==='Enter')adapterNameConfirm();if(event.key==='Escape')adapterNameCancel()">
+        <button class="btn small" onclick="adapterNameConfirm()">${esc(t("connections.name_ok"))}</button>
+        <button class="btn small ghost" onclick="adapterNameCancel()">${esc(t("connections.name_cancel"))}</button>
+      </span>
+    </div>
+    <div class="ae-badges">
+      <span class="ae-badge plain">${esc(t("connections.type_cluster"))}</span>
+      <span class="ae-badge">${esc(roleName ? roleName.name : role)}</span>
+    </div>
+  </div>
+</div>
+<div class="hint" style="margin:10px 2px 0">${esc(t("connections.type_cluster_desc"))}</div>
+
+<div class="ae-section-title">${esc(t("connections.cluster_section_basic"))}</div>
+
+${aeSwitchRow(t("connections.cluster_enabled"), "ae-cluster-enabled", a.enabled !== false, t("connections.cluster_enabled_hint"))}
+${aeField(t("connections.cluster_role"), aeSelectHtml("ae-role", clusterRoleOptions(), role), { hint: t("connections.cluster_role_hint") })}
+${aeField(t("connections.cluster_server_name"), `<input type="text" id="ae-cluster-server-name" placeholder="survival" value="${esc(a.server_name || "")}">`, { hint: t("connections.cluster_server_name_hint") })}
+
+<div class="ae-section-title">${esc(t("connections.cluster_section_connection"))}</div>
+
+${aeField(t("connections.cluster_listen"), `<input type="text" id="ae-cluster-listen" placeholder="127.0.0.1:8790" value="${esc(a.listen || "127.0.0.1:8790")}">`, { id: "ae-cluster-listen-row", cls: "ae-field-cond", hint: t("connections.cluster_listen_hint") })}
+${aeField(t("connections.cluster_gateway_url"), `<input type="text" id="ae-cluster-gateway-url" placeholder="ws://127.0.0.1:8790" value="${esc(a.gateway_url || "")}">`, { id: "ae-cluster-gateway-url-row", cls: "ae-field-cond", hint: t("connections.cluster_gateway_url_hint") })}
+${aeField(t("connections.cluster_token"), secretFieldHtml("ae-cluster-token", t("connections.cluster_token_hint"), tokenMasked, a.id, "token"))}
+${aeField(t("connections.cluster_heartbeat"), `<input type="number" min="1" max="300" step="1" id="ae-cluster-heartbeat" value="${esc(a.heartbeat_interval ?? 5)}">`)}
+${aeField(t("connections.cluster_member_timeout"), `<input type="number" min="3" max="1800" step="1" id="ae-cluster-member-timeout" value="${esc(a.member_timeout ?? 30)}">`, { id: "ae-cluster-member-timeout-row", cls: "ae-field-cond" })}
+
+${aeSwitchRow(t("connections.cluster_cross_server_chat"), "ae-cluster-cross-chat", a.cross_server_chat !== false)}
+
+<div class="adapter-collapse" id="ae-collapse-sync">
+  <button class="adapter-collapse-header" type="button" onclick="toggleAdapterCollapse(this)">
+    <span class="adapter-collapse-arrow">${AE_ARROW_SVG}</span>
+    <span>${esc(t("connections.sync_section"))}</span>
+    <span class="adapter-collapse-count">${esc(t("connections.item_count", { n: Object.keys(sync).length }))}</span>
+  </button>
+  <div class="adapter-collapse-body"><div class="adapter-collapse-inner">${syncRows}
+    <div class="hint">${esc(t("connections.sync_server_level_hint"))}</div>
+  </div></div>
+</div>
+
+<div class="ae-field-cond" id="ae-cluster-routing-row">
+  <div class="ae-section-title">${esc(t("connections.routing_section"))}</div>
+  <div class="hint">${esc(t("connections.routing_hint"))}</div>
+  <div class="ae-field">
+    <label>${esc(t("connections.routing_default_groups"))}</label>
+    <input type="text" id="ae-routing-default" placeholder="${esc(t("connections.routing_groups_ph"))}" value="${esc(Array.isArray(routing.default_groups) ? routing.default_groups.join(",") : "")}">
+    <div class="hint">${esc(t("connections.routing_default_hint"))}</div>
+  </div>
+  <div id="ae-routing-rows"></div>
+  <button type="button" class="btn small ghost" onclick="addRoutingRow()">${esc(t("connections.routing_add_server"))}</button>
+</div>
+
+<div class="ae-section-title">${esc(t("connections.cluster_section_advanced"))}</div>
+
+<div class="ae-field-cond" id="ae-cluster-degrade-row">${aeSwitchRow(t("connections.cluster_degrade_notify"), "ae-cluster-degrade-notify", a.degrade_notify !== false)}</div>
+<div class="ae-field-cond" id="ae-cluster-member-webui-row">${aeSwitchRow(t("connections.cluster_member_webui"), "ae-cluster-member-webui", a.member_webui !== false)}</div>
+
+<div class="adapter-collapse" id="ae-collapse-cluster-advanced">
+  <button class="adapter-collapse-header" type="button" onclick="toggleAdapterCollapse(this)">
+    <span class="adapter-collapse-arrow">${AE_ARROW_SVG}</span>
+    <span>${esc(t("connections.cluster_section_advanced"))}</span>
+    <span class="adapter-collapse-count">${esc(t("connections.item_count", { n: 5 }))}</span>
+  </button>
+  <div class="adapter-collapse-body"><div class="adapter-collapse-inner">
+    ${aeField(t("connections.cluster_auth_max_failures"), `<input type="number" min="1" max="1000" step="1" id="ae-cluster-auth-failures" value="${esc(a.auth_max_failures ?? 5)}">`)}
+    ${aeField(t("connections.cluster_auth_lock_seconds"), `<input type="number" min="5" max="86400" step="1" id="ae-cluster-auth-lock" value="${esc(a.auth_lock_seconds ?? 600)}">`)}
+    ${aeSwitchRow(t("connections.cluster_replay"), "ae-cluster-replay", a.replay !== false)}
+    ${aeField(t("connections.cluster_replay_buffer_size"), `<input type="number" min="0" max="10000" step="1" id="ae-cluster-replay-size" value="${esc(a.replay_buffer_size ?? 512)}">`)}
+    ${aeField(t("connections.cluster_replay_ttl"), `<input type="number" min="5" max="600" step="1" id="ae-cluster-replay-ttl" value="${esc(a.replay_ttl ?? 60)}">`)}
+  </div></div>
+</div>
+
+<div class="hint">${esc(t("connections.cluster_token_hint"))}</div>
+
+<div class="adapter-edit-footer">
+  <button class="btn small danger adapter-delete-btn" data-id="${esc(a.id)}">${esc(t("connections.delete"))}</button>
+  <button class="btn small ghost" onclick="closeModal('adapter-edit-modal')">${esc(t("connections.cancel"))}</button>
+  <button class="btn small" onclick="saveAdapter()">${esc(t("connections.save"))}</button>
+</div>`;
+
+  onAdapterRoleChange();
+  renderRoutingRows();
+  document.getElementById("adapter-edit-modal").classList.add("show");
+}
+
 function toggleAdapterCollapse(btn) {
   closeAllAeSelects();
   btn.closest(".adapter-collapse").classList.toggle("open");
@@ -6340,7 +7017,10 @@ function openEditAdapterModal(id) {
   const a = connectionsData.find((x) => String(x.id) === String(id));
   if (!a) { toast(t("connections.not_found", { id }), true); return; }
   editingAdapterId = String(id);
-  const isBot = a.type === "astrbot";
+  if (a.type === "cluster") {
+    openEditClusterModal(a);
+    return;
+  }
   const isQQOfficial = a.type === "qqofficial";
   const forward = Number(a.ws_type || 0) === 0;
   const host = String(a.listen_host || "0.0.0.0");
@@ -6348,18 +7028,14 @@ function openEditAdapterModal(id) {
   // 后端返回等长 * 掩码（长度与真实密钥一致）；提交时后端识别掩码并保留原值
   const tokenMasked = a.access_token || "";
   const secretMasked = a.app_secret || "";
-  const sync = a.sync || {};
-  const syncRows = Object.keys(sync).map((k) => syncFieldRow(k, sync[k])).join("");
-  const typeName = isQQOfficial ? t("connections.type_qqofficial")
-    : (isBot ? t("connections.type_astrbot") : t("connections.type_websocket"));
-  const typeDesc = isQQOfficial ? t("connections.type_qqofficial_desc")
-    : (isBot ? t("connections.type_astrbot_desc") : t("connections.type_websocket_desc"));
+  const typeName = isQQOfficial ? t("connections.type_qqofficial") : t("connections.type_websocket");
+  const typeDesc = isQQOfficial ? t("connections.type_qqofficial_desc") : t("connections.type_websocket_desc");
   const modeBadge = isQQOfficial ? t("connections.qqofficial_ws_mode")
     : (forward ? t("connections.ws_forward") : t("connections.ws_reverse"));
 
   document.getElementById("adapter-edit-body").innerHTML = `
 <div class="ae-head">
-  <span class="adapter-icon ${isBot || isQQOfficial ? "bot" : "wifi"}">${isBot || isQQOfficial ? ADAPTER_BOT_SVG : ADAPTER_WIFI_SVG}</span>
+  <span class="adapter-icon ${isQQOfficial ? "bot" : "wifi"}">${isQQOfficial ? ADAPTER_BOT_SVG : ADAPTER_WIFI_SVG}</span>
   <div class="ae-head-main">
     <div class="ae-head-title">
       <span class="ae-head-name" id="ae-name-text" title="${esc(a.name)}">${esc(a.name)}</span>
@@ -6426,7 +7102,7 @@ ${aeField(t("connections.ws_type"), aeSelectHtml("ae-ws-type", [
     { value: "1", name: t("connections.ws_reverse"), desc: t("connections.ws_reverse_desc") },
   ], forward ? "0" : "1"), { id: "ae-wstype-field" })}
 
-${aeField(t("connections.target"), `<input type="text" id="ae-target" placeholder="${isBot ? "ws://127.0.0.1:6200" : "ws://127.0.0.1:3001"}" value="${esc(a.target || "")}">`, { id: "ae-target-row", cls: "ae-field-cond" })}
+${aeField(t("connections.target"), `<input type="text" id="ae-target" placeholder="ws://127.0.0.1:3001" value="${esc(a.target || "")}">`, { id: "ae-target-row", cls: "ae-field-cond" })}
 ${aeField(t("connections.listen_host"), aeSelectHtml("ae-host", [
     { value: "0.0.0.0", name: t("connections.host_all") },
     { value: "127.0.0.1", name: t("connections.host_local") },
@@ -6443,15 +7119,13 @@ ${aeField(t("connections.access_token"), secretFieldHtml("ae-token", t("connecti
   <button class="adapter-collapse-header" type="button" onclick="toggleAdapterCollapse(this)">
     <span class="adapter-collapse-arrow">${AE_ARROW_SVG}</span>
     <span>${esc(t("connections.identity_section"))}</span>
-    <span class="adapter-collapse-count">${esc(t("connections.item_count", { n: isQQOfficial ? 2 : (isBot ? 2 : 3) }))}</span>
+    <span class="adapter-collapse-count">${esc(t("connections.item_count", { n: isQQOfficial ? 2 : 3 }))}</span>
   </button>
   <div class="adapter-collapse-body"><div class="adapter-collapse-inner">
     ${aeField(t("connections.bot_qq"), `<input type="number" id="ae-bot-qq" placeholder="${isQQOfficial ? "123456789" : ""}" value="${esc(a.bot_qq || 0)}">`,
       isQQOfficial ? { hint: t("connections.bot_qq_qqofficial_hint") } : {})}
     ${aeField(isQQOfficial ? t("connections.admin_openid") : t("connections.admin_qq"), `<input type="text" id="ae-admin-qq" placeholder="${isQQOfficial ? "OPENID1,OPENID2" : "10001,10002"}" value="${esc(Array.isArray(a.admin_qq) ? a.admin_qq.join(",") : (a.admin_qq || ""))}">`)}
-    ${isBot
-      ? `<div class="hint">${esc(t("connections.groups_on_astrbot"))}</div>`
-      : aeField(isQQOfficial ? t("connections.main_group_openid") : t("connections.main_group"),
+    ${aeField(isQQOfficial ? t("connections.main_group_openid") : t("connections.main_group"),
           `<input type="text" id="ae-main-group" placeholder="${isQQOfficial ? "OPENID1,OPENID2" : "111,222,333"}" value="${esc(Array.isArray(a.main_group) ? a.main_group.join(",") : (a.main_group || ""))}">`,
           isQQOfficial ? { hint: t("connections.main_group_openid_hint") } : {})}
     <div class="bindkey-launch">
@@ -6464,14 +7138,7 @@ ${aeField(t("connections.access_token"), secretFieldHtml("ae-token", t("connecti
   </div></div>
 </div>
 
-<div class="adapter-collapse" id="ae-collapse-sync">
-  <button class="adapter-collapse-header" type="button" onclick="toggleAdapterCollapse(this)">
-    <span class="adapter-collapse-arrow">${AE_ARROW_SVG}</span>
-    <span>${esc(t("connections.sync_section"))}</span>
-    <span class="adapter-collapse-count">${esc(t("connections.item_count", { n: Object.keys(sync).length }))}</span>
-  </button>
-  <div class="adapter-collapse-body"><div class="adapter-collapse-inner">${syncRows}</div></div>
-</div>
+<div class="hint">${esc(t("connections.sync_moved_hint"))}</div>
 
 <div class="adapter-edit-footer">
   <button class="btn small danger adapter-delete-btn" data-id="${esc(a.id)}">${esc(t("connections.delete"))}</button>
@@ -6785,25 +7452,71 @@ function collectAdapterForm() {
   const a = connectionsData.find((x) => String(x.id) === editingAdapterId);
   if (!a) return null;
   const isQQOfficial = a.type === "qqofficial";
+  const isCluster = a.type === "cluster";
   const name = (document.getElementById("ae-name-text").textContent || a.name || "").trim();
   const toIntList = (v) => String(v || "").split(",").map((s) => s.trim()).filter(Boolean)
     .map((s) => (/^\d+$/.test(s) ? Number(s) : s));
+  const num = (id, fallback) => {
+    const v = Number(document.getElementById(id).value);
+    return Number.isFinite(v) ? v : fallback;
+  };
+  if (isCluster) {
+    // 集群卡片：总开关 enabled（关闭=等效单服），role 另行选择；
+    // v1.2 新增服务器级 sync（群服互通）与 routing（gateway 群路由）
+    const patch = {
+      name,
+      enabled: document.getElementById("ae-cluster-enabled").checked,
+      role: String(document.getElementById("ae-role").dataset.value || "standalone"),
+    };
+    patch.server_name = (document.getElementById("ae-cluster-server-name").value || "").trim();
+    patch.listen = (document.getElementById("ae-cluster-listen").value || "").trim();
+    patch.gateway_url = (document.getElementById("ae-cluster-gateway-url").value || "").trim();
+    const token = document.getElementById("ae-cluster-token").value || "";
+    // 纯 * 掩码 = 未修改：不提交该键，后端保留原值
+    if (token && !/^\*+$/.test(token)) patch.token = token;
+    patch.heartbeat_interval = Math.min(300, Math.max(1, Math.floor(num("ae-cluster-heartbeat", 5))));
+    patch.member_timeout = Math.min(1800, Math.max(3, Math.floor(num("ae-cluster-member-timeout", 30))));
+    patch.cross_server_chat = document.getElementById("ae-cluster-cross-chat").checked;
+    patch.auth_max_failures = Math.min(1000, Math.max(1, Math.floor(num("ae-cluster-auth-failures", 5))));
+    patch.auth_lock_seconds = Math.min(86400, Math.max(5, Math.floor(num("ae-cluster-auth-lock", 600))));
+    patch.replay = document.getElementById("ae-cluster-replay").checked;
+    patch.replay_buffer_size = Math.min(10000, Math.max(0, Math.floor(num("ae-cluster-replay-size", 512))));
+    patch.replay_ttl = Math.min(600, Math.max(5, Math.floor(num("ae-cluster-replay-ttl", 60))));
+    patch.degrade_notify = document.getElementById("ae-cluster-degrade-notify").checked;
+    patch.member_webui = document.getElementById("ae-cluster-member-webui").checked;
+    // 群服互通（服务器级）：与旧 QQ 适配器表单同口径采集
+    patch.sync = {};
+    const syncKeys = Object.keys(a.sync || {});
+    for (const key of syncKeys) {
+      const el = document.getElementById("ae-sync-" + key);
+      if (!el) continue;
+      if (typeof a.sync[key] === "boolean") patch.sync[key] = el.checked;
+      else if (key === "max_message_length") patch.sync[key] = Number(el.value) || 256;
+      else patch.sync[key] = el.value;
+    }
+    // 群路由（gateway）：行编辑器 → by_server 映射 + 默认目标群
+    if (String(patch.role) === "gateway") {
+      syncRoutingRowsFromDom();
+      const byServer = {};
+      for (const r of clusterRoutingRows) {
+        const sname = String(r.server || "").trim();
+        const groups = String(r.groups || "").split(",").map((s) => s.trim()).filter(Boolean);
+        if (sname && groups.length) byServer[sname] = groups;
+      }
+      patch.routing = {
+        default_groups: String(document.getElementById("ae-routing-default").value || "")
+          .split(",").map((s) => s.trim()).filter(Boolean),
+        by_server: byServer,
+      };
+    }
+    return patch;
+  }
   const patch = {
     name,
     enabled: document.getElementById("ae-enabled").checked,
     admin_qq: toIntList(document.getElementById("ae-admin-qq").value),
-    sync: {},
   };
-  // 群服互通设置对所有适配器类型生效（QQ 官方卡片同样渲染 sync 表单），
-  // 必须在类型分支 return 之前采集，否则官方域的 sync 永远不会被提交
-  const sync = a.sync || {};
-  for (const key of Object.keys(sync)) {
-    const el = document.getElementById("ae-sync-" + key);
-    if (!el) continue;
-    if (typeof sync[key] === "boolean") patch.sync[key] = el.checked;
-    else if (key === "max_message_length") patch.sync[key] = Number(el.value) || 256;
-    else patch.sync[key] = el.value;
-  }
+  // v1.2：群服互通已迁至多服集群适配器卡片（服务器级配置），QQ 适配器不再采集 sync
   if (isQQOfficial) {
     const secret = document.getElementById("ae-app-secret").value || "";
     patch.app_id = (document.getElementById("ae-app-id").value || "").trim();
@@ -6836,13 +7549,13 @@ function collectAdapterForm() {
   patch.bot_qq = Number(document.getElementById("ae-bot-qq").value) || 0;
   if (forward) patch.target = (document.getElementById("ae-target").value || "").trim();
   else patch.target = "";
-  if (a.type !== "astrbot") patch.main_group = toIntList(document.getElementById("ae-main-group").value);
-  else patch.main_group = a.main_group || [];
+  patch.main_group = toIntList(document.getElementById("ae-main-group").value);
   return patch;
 }
 
 /** "启用"开关即时保存：单字段 PUT，避免用户切开关后直接关弹窗导致更改丢失 */
 async function adapterToggleEnabled(el) {
+  if (nodeScopeGuard("connectionsWrite")) { el.checked = !el.checked; return; }
   const enabled = el.checked;
   try {
     await api("PUT", "/api/connections/" + encodeURIComponent(editingAdapterId), { enabled });
@@ -6859,6 +7572,7 @@ async function adapterToggleEnabled(el) {
 }
 
 async function saveAdapter() {
+  if (nodeScopeGuard("connectionsWrite")) return;  // 连接增删改 = gateway-global
   let patch;
   try {
     patch = collectAdapterForm();
@@ -6872,13 +7586,20 @@ async function saveAdapter() {
     const res = await api("PUT", "/api/connections/" + encodeURIComponent(editingAdapterId), patch);
     closeModal("adapter-edit-modal");
     toast(res.msg || t("connections.saved"));
+    // member 角色切换需完整 /lumen reload（hub 形态无法热换血），提示用户
+    if (res.needs_reload || (res.data && res.data.needs_reload)) {
+      showReloadPrompt("reload_prompt.message_config", "");
+    }
     await loadConnections();
+    // 集群卡片保存后立即刷新集群状态（角色/连接态变化反映到面板）
+    if (typeof pollClusterState === "function" && !clusterPollInFlight) pollClusterState();
   } catch (e) {
     toast(e.message || t("connections.save_failed"), true);
   }
 }
 
 async function deleteAdapter(id) {
+  if (nodeScopeGuard("connectionsWrite")) return;  // 连接增删改 = gateway-global
   const a = connectionsData.find((x) => String(x.id) === String(id));
   if (!await customConfirm(t("connections.delete_confirm", { name: (a && a.name) || id }))) return;
   try {
@@ -6896,6 +7617,15 @@ let chatFilterData = null;   // { config, words, wordbanks }
 let chatFilterSaving = false;
 
 async function loadChatFilter() {
+  // 成员面板：词库快照来自目标成员（chat_filter.get rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      await clusterRemoteLoadChatFilter();
+    } catch (e) {
+      toast(e.message || t("chatfilter.load_failed"), true);
+    }
+    return;
+  }
   try {
     const res = await api("GET", "/api/chat_filter");
     chatFilterData = res.data || { config: {}, words: [], wordbanks: [] };
@@ -7001,6 +7731,21 @@ function renderCfExempt(kind, list) {
 }
 
 /* 收集表单当前值 → PUT 保存（改动即时生效） */
+/* 词库持久化统一入口：成员面板走 chat_filter.set rpc，本地走 PUT（v1.3 NodeScope） */
+async function cfPersist() {
+  if (!chatFilterData) return false;
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    return clusterRemoteSaveChatFilter();
+  }
+  try {
+    await api("PUT", "/api/chat_filter", { config: cfConfig(), words: chatFilterData.words || [] });
+    return true;
+  } catch (e) {
+    toast(e.message || t("chatfilter.save_failed"), true);
+    return false;
+  }
+}
+
 async function cfSave() {
   if (!chatFilterData) return;
   const cfg = cfConfig();
@@ -7010,12 +7755,8 @@ async function cfSave() {
   if (read("cf-dir-q2g") !== undefined) cfg.qq_to_game = read("cf-dir-q2g");
   const maskInput = document.getElementById("cf-mask-input");
   if (maskInput) cfg.mask_text = (maskInput.value || "*").slice(0, 3);
-  try {
-    await api("PUT", "/api/chat_filter", { config: cfg, words: chatFilterData.words || [] });
-    renderChatFilter();
-  } catch (e) {
-    toast(e.message || t("chatfilter.save_failed"), true);
-  }
+  const ok = await cfPersist();
+  if (ok) renderChatFilter();
 }
 
 function cfSetMode(mode) {
@@ -7057,23 +7798,15 @@ async function cfAddWord() {
     const pill = document.getElementById("cf-regex-check");
     if (pill) pill.classList.remove("active");
   }
-  try {
-    await api("PUT", "/api/chat_filter", { config: cfConfig(), words: chatFilterData.words });
-    renderChatFilter();
-  } catch (e) {
-    toast(e.message || t("chatfilter.save_failed"), true);
-  }
+  const ok = await cfPersist();
+  if (ok) renderChatFilter();
 }
 
 async function cfDelWord(index) {
   if (!chatFilterData || !chatFilterData.words) return;
   chatFilterData.words.splice(index, 1);
-  try {
-    await api("PUT", "/api/chat_filter", { config: cfConfig(), words: chatFilterData.words });
-    renderChatFilter();
-  } catch (e) {
-    toast(e.message || t("chatfilter.save_failed"), true);
-  }
+  const ok = await cfPersist();
+  if (ok) renderChatFilter();
 }
 
 async function cfImportBank(index) {
@@ -7081,6 +7814,15 @@ async function cfImportBank(index) {
   const bank = banks[index];
   const file = bank && bank.file;
   if (!file) return;
+  // 成员面板：导入目标成员的本机词库（chat_filter.import rpc）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    try {
+      await clusterRemoteImportChatFilter({ file });
+    } catch (e) {
+      toast(e.message || t("chatfilter.save_failed"), true);
+    }
+    return;
+  }
   try {
     const res = await api("POST", "/api/chat_filter/import", { file });
     if (res.data) chatFilterData = res.data;
@@ -7097,6 +7839,26 @@ async function cfImportTextFile(input) {
   const file = input.files && input.files[0];
   input.value = "";  // 允许重复选择同一文件
   if (!file) return;
+  // 成员面板：文本经 rpc 中继（180KB 上限，超过提示本地导入）
+  if (typeof clusterPanelMember === "function" && clusterPanelMember()) {
+    if (file.size > 180 * 1024) {
+      toast(t("chatfilter.upload_too_large"), true);
+      return;
+    }
+    let text = "";
+    try {
+      text = await file.text();
+    } catch (e) {
+      toast(t("chatfilter.upload_read_failed"), true);
+      return;
+    }
+    try {
+      await clusterRemoteImportChatFilter({ text, name: file.name });
+    } catch (e) {
+      toast(e.message || t("chatfilter.save_failed"), true);
+    }
+    return;
+  }
   if (file.size > 8 * 1024 * 1024) {
     toast(t("chatfilter.upload_too_large"), true);
     return;

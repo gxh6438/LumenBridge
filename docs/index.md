@@ -4,7 +4,7 @@ layout: home
 hero:
   name: LumenBridge
   text: Endstone 群服互通框架
-  tagline: OneBot v11 双向消息同步 · QQ 官方机器人 · 全平台中继 · 零外部依赖
+  tagline: OneBot v11 双向消息同步 · QQ 官方机器人 · 多服集群 · 全平台中继 · 零外部依赖
   image:
     src: /logo-512.png
     alt: LumenBridge
@@ -23,7 +23,9 @@ features:
   - title: 群服双向互通
     details: 游戏内聊天与 QQ 群消息实时同步，进退服、死亡与开关服通知自动推送，管理员在群里即可管理服务器。
   - title: 多适配器并行
-    details: OneBot v11 个人号、QQ 官方机器人、AstrBot 中继可同时运行，各自维护独立的群列表与管理员，保存即热重载。
+    details: OneBot v11 个人号与 QQ 官方机器人可同时运行，各自维护独立的群列表与管理员，保存即热重载。
+  - title: 多服集群
+    details: 网关持有全部 bot 连接、成员服零凭据接入，群消息扇出、跨服聊天、选服页分服直管（配置 / 正则 / 子插件 / 包管理），写操作一键应用到全局。
   - title: 子插件生态
     details: 动态加载、热重载、插件市场一键安装，Context API、事件总线、Web 扩展（配置表单 / REST / 自定义页面）齐备。
   - title: WebUI 管理面板
@@ -36,7 +38,7 @@ features:
 
 # LumenBridge 文档中心
 
-> 版本 1.0.12 · Apache-2.0 License · 面向 Endstone（Minecraft 基岩版专用服务器插件框架）
+> 版本 1.1.0 · Apache-2.0 License · 面向 Endstone（Minecraft 基岩版专用服务器插件框架）
 
 欢迎来到 LumenBridge（流明桥）官方文档。文档按「入门 → 使用 → 开发」三层组织，每篇独立成文，方便按需查阅与维护。
 
@@ -50,7 +52,7 @@ features:
 |---|------|------|
 | 1 | [项目介绍与核心概念](getting-started/introduction.md) | LumenBridge 是什么、能做什么、适配器/域/事件包/子插件等核心概念 |
 | 2 | [安装与升级](getting-started/installation.md) | 环境要求、安装步骤、目录布局、旧版数据迁移、升级与卸载 |
-| 3 | [快速上手](getting-started/quickstart.md) | 以 NapCat 为例三步打通群服互通，附官方机器人 / AstrBot 快速路径 |
+| 3 | [快速上手](getting-started/quickstart.md) | 以 NapCat 为例三步打通群服互通，附官方机器人快速路径 |
 
 ### 使用指南（guide/）
 
@@ -64,8 +66,9 @@ features:
 | 6 | [游戏内命令](guide/commands.md) | `/lumen` 全部子命令与权限模型 |
 | 7 | [正则触发引擎](guide/regex-engine.md) | 规则结构、条件、变量替换、动作类型、内置规则 |
 | 8 | [插件市场与更新](guide/marketplace.md) | 子插件安装 / 更新 / 发布、框架更新、pip 包管理 |
-| 9 | [常见问题](guide/faq.md) | 连接失败、消息不通、白名单异常等高频问题排查 |
-| 10 | [用户使用条例与免责声明](guide/terms.md) | 使用前提、账号风险、第三方内容、责任边界 |
+| 9 | [多服集群](guide/cluster.md) | 网关/成员角色、双机部署、选服页与分服双面板、token 安全、故障语义 |
+| 10 | [常见问题](guide/faq.md) | 连接失败、消息不通、白名单异常等高频问题排查 |
+| 11 | [用户使用条例与免责声明](guide/terms.md) | 使用前提、账号风险、第三方内容、责任边界 |
 
 ### 开发文档（development/）
 

@@ -133,6 +133,8 @@ class MarketApi(RouteMixin):
         self._send_json({"code": 200, "data": result})
 
     def api_market_check(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         client = self.require_market()
         if client is None:
             return
@@ -147,6 +149,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("check_updates", _run))
 
     def api_market_update_all(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         client = self.require_market()
         if client is None:
             return
@@ -158,6 +162,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("update_all", _run))
 
     def api_market_install(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         body = self.read_json_dict()
         if body is None:
             return
@@ -192,6 +198,8 @@ class MarketApi(RouteMixin):
     # ---- 子插件市场更新（挂 /api/subplugins/ 前缀，属市场域逻辑）----
 
     def api_subplugin_market_update(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         client = self.require_market()
         if client is None:
             return
@@ -209,6 +217,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("plugin_update", _run))
 
     def api_subplugin_update_deps(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         client = self.require_market()
         if client is None:
             return
@@ -224,6 +234,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("dependencies_update", _run))
 
     def api_subplugin_install_requirements(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 市场任务 = gateway-global
+            return
         client = self.require_market()
         if client is None:
             return
@@ -250,6 +262,8 @@ class MarketApi(RouteMixin):
     def api_server_reload(self, m: re.Match, query: dict[str, str]) -> None:
         # 全服热重载（等同 /reload）：Endstone 依赖落盘后加载新插件的入口。
         # 复用框架更新的两阶段 ghost 调度，期间 WebUI 短暂下线由前端轮询恢复
+        if self.forbid_member_panel_scope():  # 服务器重载 = gateway-global
+            return
         client = getattr(self.plugin, "marketplace", None)
         if client is None:
             self.api_error(500, "webui.msg.reload_channel_unavailable")
@@ -275,6 +289,8 @@ class MarketApi(RouteMixin):
         return client
 
     def api_updates_stage(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 框架更新 = gateway-global
+            return
         client = self._require_update_client()
         if client is None:
             return
@@ -289,6 +305,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("framework_update", _run))
 
     def api_updates_apply(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 框架更新 = gateway-global
+            return
         client = self._require_update_client()
         if client is None:
             return
@@ -305,6 +323,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("framework_apply", _run))
 
     def api_updates_reload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 框架热重载 = gateway-global
+            return
         client = self._require_update_client()
         if client is None:
             return
@@ -327,6 +347,8 @@ class MarketApi(RouteMixin):
         self.send_task_started(self.start_market_task_or_429("framework_reload", _run))
 
     def api_updates_check(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 框架更新域 = gateway-global
+            return
         update_cfg = self.plugin.config_manager.data.get("updates", {}) if self.plugin.config_manager else {}
         if not bool(update_cfg.get("enable", True)):
             self._send_json({"code": 200, "data": {"configured": False, "available": False}})

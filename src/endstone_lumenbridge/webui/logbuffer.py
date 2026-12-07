@@ -113,30 +113,39 @@ class LoggerTee:
             except Exception:
                 pass
 
-    def info(self, msg: Any) -> None:
-        self._emit("info", msg)
+    def _printf(self, msg: Any, args: tuple) -> str:
+        """兼容 stdlib printf-style 调用：logger.warning("... %s", e) → 预格式化。"""
+        if not args:
+            return str(msg)
+        try:
+            return str(msg) % args
+        except (TypeError, ValueError):
+            return str(msg)
 
-    def warning(self, msg: Any) -> None:
-        self._emit("warning", msg)
+    def info(self, msg: Any, *args: Any) -> None:
+        self._emit("info", self._printf(msg, args))
 
-    def error(self, msg: Any) -> None:
-        self._emit("error", msg)
+    def warning(self, msg: Any, *args: Any) -> None:
+        self._emit("warning", self._printf(msg, args))
 
-    def debug(self, msg: Any) -> None:
-        self._emit("debug", msg)
+    def error(self, msg: Any, *args: Any) -> None:
+        self._emit("error", self._printf(msg, args))
 
-    def exception(self, msg: Any) -> None:
+    def debug(self, msg: Any, *args: Any) -> None:
+        self._emit("debug", self._printf(msg, args))
+
+    def exception(self, msg: Any, *args: Any) -> None:
         # 调用现场捕获堆栈：转发到主线程后 sys.exc_info() 已丢失
         import traceback
 
-        text = str(msg)
+        text = self._printf(msg, args)
         tb = traceback.format_exc()
         if tb and tb.strip() != "NoneType: None":
             text = f"{text}\n{tb}"
         self._emit("error", text)
 
-    def critical(self, msg: Any) -> None:
-        self._emit("error", msg, "critical")
+    def critical(self, msg: Any, *args: Any) -> None:
+        self._emit("error", self._printf(msg, args), "critical")
 
     def __getattr__(self, name: str) -> Any:
         # 直接读 __dict__ 避免在 _logger 尚未设置时触发自身递归。

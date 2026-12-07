@@ -25,8 +25,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 from ..i18n import t as _t
-from ..vendor import import_websockets
-from .adapter import USER_AGENT, _WS_STATE_OPEN
+from ..ecosystem.vendor import import_websockets
+from .adapter import MAX_RECONNECT_ATTEMPTS, USER_AGENT, _WS_STATE_OPEN
+from .message import apply_server_prefix
 from .qqofficial.constants import (
     API_DOMAIN,
     AUTH_FAIL_CODES,
@@ -48,6 +49,8 @@ from .qqofficial.constants import (
     OP_INVALID_SESSION,
     OP_RECONNECT,
     OP_RESUME,
+    PASSIVE_MAX_SEQ_GROUP,
+    PASSIVE_WINDOW_GROUP,
     RECONNECT_BASE_DELAY,
     RECONNECT_MAX_DELAY,
     SANDBOX_DOMAIN,
@@ -71,6 +74,10 @@ websockets = import_websockets()
 class QQOfficialAdapter:
     """QQ 官方机器人 WebSocket 适配器（群聊 + C2C + 频道）"""
 
+    # 消息前置服名提供器：与 OneBotAdapter 同约定（适配器层统一注入，
+    # 类属性防桩测 __new__ 绕过 __init__ 触发 __getattr__ 误报）
+    server_prefix: Callable[[], str] | None = None
+
     def __init__(
         self,
         logger: Any,
@@ -86,6 +93,8 @@ class QQOfficialAdapter:
         connect_interval: int = DEFAULT_CONNECT_INTERVAL,
         extra_intents: int = 0,
         suppress_connection_log: bool = True,
+        passive_group_max_seq: int = PASSIVE_MAX_SEQ_GROUP,
+        passive_group_window: float = PASSIVE_WINDOW_GROUP,
     ) -> None:
         self.logger = logger
         self.bus = event_bus
@@ -104,6 +113,16 @@ class QQOfficialAdapter:
             self.extra_intents = max(0, int(extra_intents))
         except (TypeError, ValueError):
             self.extra_intents = 0
+        # 被动回复额度（官方 2026-11-17：群聊 60min/50 次，管理员身份）：
+        # 可经适配器配置覆盖；非法值回退常量默认
+        try:
+            self.passive_group_max_seq = max(1, int(passive_group_max_seq))
+        except (TypeError, ValueError):
+            self.passive_group_max_seq = PASSIVE_MAX_SEQ_GROUP
+        try:
+            self.passive_group_window = max(60.0, float(passive_group_window))
+        except (TypeError, ValueError):
+            self.passive_group_window = PASSIVE_WINDOW_GROUP
         # 机器人 QQ 号：官方域 AppID 不是 QQ 号，昵称 / 头像需单独配置 QQ 号
         self.bot_qq = int(bot_qq or 0)
         self.adapter_id = adapter_id
@@ -369,6 +388,14 @@ class QQOfficialAdapter:
             if time.monotonic() - session_started >= 60.0:
                 attempt = 0
             attempt += 1
+            if attempt > MAX_RECONNECT_ATTEMPTS:
+                # 持续失败达上限（凭证错误 / 网关不可达）：停止重试并显式告警，
+                # 防无限重连刷屏；重载连接或改配置重建实例后重新计数
+                self.logger.error(_t(
+                    "qqofficial.reconnect_gave_up",
+                    app_id=self.app_id, attempts=MAX_RECONNECT_ATTEMPTS,
+                ))
+                break
             backoff = min(
                 RECONNECT_MAX_DELAY, RECONNECT_BASE_DELAY ** min(attempt, 5) + random.uniform(0, 2)
             )
@@ -630,11 +657,20 @@ class QQOfficialAdapter:
                 _t("qqofficial.ready", name=self._bot_user.get("nickname") or self.app_id)
             )
 
-    def send_group_msg(self, group_id: Any, message: Any) -> None:
+    def send_group_msg(self, group_id: Any, message: Any, *, no_prefix: bool = False) -> None:
+        if not no_prefix:
+            message = self._apply_own_prefix(message)
         self.sender.enqueue("group", group_id, message)
 
-    def send_private_msg(self, user_id: Any, message: Any) -> None:
+    def send_private_msg(self, user_id: Any, message: Any, *, no_prefix: bool = False) -> None:
+        if not no_prefix:
+            message = self._apply_own_prefix(message)
         self.sender.enqueue("private", user_id, message)
+
+    def _apply_own_prefix(self, message: Any) -> Any:
+        provider = getattr(self, "server_prefix", None)
+        prefix = provider() if callable(provider) else ""
+        return apply_server_prefix(message, prefix)
 
     def remember_group(self, group_openid: Any) -> None:
         """记录动态发现的群 openid：官方无群列表 API，广播目标从流入事件学习。"""
@@ -1335,6 +1371,37 @@ class QQOfficialAdapter:
     def send_pack(self, pack: dict[str, Any]) -> None:
         """OneBot 原始包与官方协议不兼容，忽略并提示。"""
         self.logger.debug(_t("qqofficial.raw_pack_ignored"))
+
+    # ---- OneBot v11 元动作（子插件能力探测用）----
+
+    def get_status(self, callback: Any = None) -> None:
+        """生命周期元动作：官方适配器在线即视为 normal。"""
+        result = {
+            "online": True,
+            "good": self._running if hasattr(self, "_running") else True,
+        }
+        if callback:
+            callback(result)
+
+    def get_version_info(self, callback: Any = None) -> None:
+        """版本元动作：插件版本 + 协议名（官方适配器无独立版本号）。"""
+        from ._version import adapter_version  # 本地轻量取版本
+
+        result = {
+            "app_name": "LumenBridge",
+            "app_version": adapter_version(),
+            "protocol_version": "qqofficial",
+        }
+        if callback:
+            callback(result)
+
+    def can_send_image(self, callback: Any = None) -> None:
+        if callback:
+            callback({"yes": True})
+
+    def can_send_record(self, callback: Any = None) -> None:
+        if callback:
+            callback({"yes": True})
 
     def __getattr__(self, name: str) -> Any:
         """未显式实现的 OneBot 方法统一降级：末参为回调时以 None 通知失败。

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ...i18n import t as _t
-from ...marketplace import MarketplaceError
+from ...ecosystem.marketplace import MarketplaceError
 from ...subplugin.requires import parse_requires_from_manifest, check_endstone_requirements
 from .base import InstallUrlError, RouteMixin
 
@@ -55,6 +55,8 @@ class SubpluginsApi(RouteMixin):
         self._send_json({"code": 200, "data": data})
 
     def api_subplugin_toggle(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板启停须走 subplugin.toggle rpc
+            return
         mgr = self.plugin.subplugin_manager
         body = self.read_json_dict()
         if body is None:
@@ -69,6 +71,8 @@ class SubpluginsApi(RouteMixin):
         self.api_error(404, "webui.msg.subplugin_not_found")
 
     def api_subplugins_reload_all(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板热重载须走 subplugin.reload rpc
+            return
         count = [0]
         err = [""]
 
@@ -92,6 +96,8 @@ class SubpluginsApi(RouteMixin):
         self._send_json({"code": 200, "msg": _t("webui.msg.subplugin_reload_success", count=count[0])})
 
     def api_subplugin_reload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板热重载须走 subplugin.reload rpc
+            return
         name = m.group(1)
         if not self.plugin.subplugin_manager:
             self.api_error(500, "webui.msg.subplugin_not_found")
@@ -118,6 +124,8 @@ class SubpluginsApi(RouteMixin):
         self._send_json({"code": 200, "msg": _t("webui.msg.subplugin_reload_one_success", name=name)})
 
     def api_subplugin_install_deps(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板装依赖须走 subplugin.deps.install rpc
+            return
         name = m.group(1)
         mgr = self.require_subplugin_manager()
         if mgr is None:
@@ -224,7 +232,7 @@ class SubpluginsApi(RouteMixin):
         """安装管线客户端：市场客户端承载全部安装流程，缺失时构造临时实例。"""
         client = getattr(self.plugin, "marketplace", None)
         if client is None:
-            from ...marketplace import MarketplaceClient
+            from ...ecosystem.marketplace import MarketplaceClient
 
             client = MarketplaceClient(self.plugin)
         return client
@@ -270,6 +278,8 @@ class SubpluginsApi(RouteMixin):
         self.send_task_started(task_id)
 
     def api_subplugin_install_upload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板 zip 安装须走 subplugin.install rpc
+            return
         file_info = self._read_multipart_file()
         if not file_info:
             self.api_error(400, "webui.msg.no_file_received")
@@ -284,6 +294,8 @@ class SubpluginsApi(RouteMixin):
         self._start_zip_install_task("install_upload", tmp_zip)
 
     def api_subplugin_install_url(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板 URL 安装须走 subplugin.install rpc
+            return
         body = self.read_json_dict()
         if body is None:
             return
@@ -329,6 +341,8 @@ class SubpluginsApi(RouteMixin):
         return None
 
     def api_endstone_dep_upload(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 须走 subplugin.deps.endstone rpc
+            return
         file_info = self._read_multipart_file()
         if not file_info:
             self.api_error(400, "webui.msg.no_file_received")
@@ -349,6 +363,8 @@ class SubpluginsApi(RouteMixin):
         })
 
     def api_endstone_dep_url(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 须走 subplugin.deps.endstone rpc
+            return
         body = self.read_json_dict()
         if body is None:
             return
@@ -394,6 +410,8 @@ class SubpluginsApi(RouteMixin):
         }})
 
     def api_subplugin_uninstall(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板卸载须走 subplugin.uninstall rpc
+            return
         name = m.group(1)
         mgr = self.require_subplugin_manager()
         if mgr is None:
@@ -534,6 +552,8 @@ class SubpluginsApi(RouteMixin):
         self._send_json({"code": 200, "data": {"path": query.get("path", ""), "content": content}})
 
     def api_subplugin_file_post(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板文件写须走 subplugin.file.set rpc
+            return
         folder = self._resolve_subplugin_folder(m.group(1))
         if folder is None:
             return
@@ -579,7 +599,7 @@ class SubpluginsApi(RouteMixin):
         pip_mgr = self.webui._get_pip_manager_for_plugin(plugin)
         if pip_mgr is None:
             return [], []
-        from ...pip_manager import _normalize
+        from ...ecosystem.pip_manager import _normalize
 
         def _norm(spec: str) -> str:
             return _normalize(pip_mgr._extract_package_name(spec))

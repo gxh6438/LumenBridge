@@ -123,7 +123,14 @@
         "qq_avatar_alt": "QQ Avatar",
         "conn_type_onebot": "OneBot",
         "conn_type_qqofficial": "QQ Official",
-        "conn_type_astrbot": "AstrBot"
+        "member_version": "Member Version",
+        "member_ip": "Member Address",
+        "member_caps": "Capabilities",
+        "member_rpc_inflight": "In-flight RPC",
+        "member_last_seen": "Last Seen",
+        "member_players_hint": "Member snapshot only has the count: {n} player(s) online",
+        "member_connected_at": "Connected At",
+        "metric_from_heartbeat": "From cluster heartbeat (~10s granularity)"
     },
     "config": {
         "title": "Configuration",
@@ -137,6 +144,12 @@
         "save_failed": "Save failed: {error}",
         "load_failed": "Config load failed: {error}",
         "invalid_config": "Invalid configuration data",
+        "invalid_config_detail": "Invalid configuration data: {error}",
+        "cluster_role_options": {
+            "standalone": "Standalone (default)",
+            "gateway": "Gateway (main server)",
+            "member": "Member (satellite server)"
+        },
         "config_saved": "Saved successfully. Connection parameters (ws_type/target/token etc.) require /lumen reload or restart to take effect",
         "language": "Interface Language",
         "language_desc": "Panel interface language. Set to 'Auto' to sync with Endstone server language on startup",
@@ -151,6 +164,10 @@
             "auto": "Auto (detect via display evidence)",
             "always": "Always forward",
             "never": "Never forward when cancelled"
+        },
+        "official_qq_bind_mode_options": {
+            "avatar": "Avatar self-bind (default)",
+            "manual": "Admin keyword confirm"
         },
         "ws_mode_visual": "Visual",
         "ws_mode_forward": "Forward WS",
@@ -326,7 +343,7 @@
             "exact_word": "Exact match a word",
             "contains_word": "Contains a word",
             "starts_with": "Starts with a word",
-            "bind_whitelist": "bind_whitelist<ID>",
+            "bind_whitelist": "bind <ID>",
             "number_cmd": "Number command #123"
         },
         "form": {
@@ -413,7 +430,7 @@
             "keyword_reply": "Keyword reply (simplest)",
             "keyword_reply_params": "Hi there! How can I help?",
             "welcome": "Group welcome (auto @new member)",
-            "welcome_params": " Welcome! Send bind-whitelist <your game ID> to join the server",
+            "welcome_params": " Welcome! Send bind <your game ID> to join the server",
             "leave_notice": "Member left notice",
             "leave_notice_params": "A member has left the group",
             "player_join": "Player joined server",
@@ -446,6 +463,7 @@
     },
     "admincmd": {
         "command_word": "/addadmin",
+        "exec_command_word": "/execute (/执行)",
         "log": {
             "added": "Adapter \"{name}\": admins added: {users}",
             "denied": "Non-admin {user} tried to use the add-admin command (adapter {name}), rejected"
@@ -455,7 +473,9 @@
             "format_hint": "Usage: {command} @user @user… (mention the users to promote in the message)",
             "add_success": "Added {count} admin(s): {users}",
             "already_admin": "All mentioned users are already admins, nothing changed",
-            "add_failed": "Failed to add: {error}"
+            "add_failed": "Failed to add: {error}",
+            "exec_usage": "Usage: {command} [server|all] <command>",
+            "exec_unavailable": "Regex engine unavailable; cannot execute the command"
         }
     },
     "whitelist": {
@@ -472,7 +492,7 @@
         "unbind_failed": "Unbind failed: {error}",
         "load_failed": "Whitelist load failed: {error}",
         "reply": {
-            "already_bound": "You have already bound whitelist: {xbox}",
+            "already_bound": "You have already bound: {xbox}",
             "invalid_format": "Please enter a valid XboxID. Format: {keyword}<your_game_id>",
             "invalid_name": "Player names may only contain letters, digits, spaces, underscores, hyphens and dots (1-32 chars)",
             "xbox_taken": "This XboxID is already bound by someone else",
@@ -483,13 +503,30 @@
             "duplicate_detail": "Duplicate whitelist entry (player is already in the server allowlist)",
             "missing_detail": "This player is not in the server allowlist",
             "bind_success": "Binding successful, you have bound: {xbox}",
-            "not_bound": "You have not bound any whitelist",
+            "not_bound": "You have not bound any account",
             "unbind_in_progress": "Whitelist operation for this player is in progress, please try again later",
             "unbind_failed": "Unbind failed, binding record preserved: {detail}",
             "unbind_failed_modified": "Unbind failed: binding record was modified by another operation, please refresh and retry",
             "unbind_success": "Unbind successful, whitelist removed: {xbox}",
             "left_group_removed": "Member {name} left the group; removed from whitelist automatically ({xbox})",
-            "left_group_remove_failed": "Member {name} left the group, but whitelist removal failed ({xbox}); binding kept, admin action required: {detail}"
+            "left_group_remove_failed": "Member {name} left the group, but whitelist removal failed ({xbox}); binding kept, admin action required: {detail}",
+            "qq_self": "Cannot bind the bot's own QQ number",
+            "qq_taken": "This QQ number is already bound by another member",
+            "unbind_admin_only": "Unbinding others requires admin: unbind <player> or unbind @member",
+            "bind_success_qq": "Binding successful, you have bound: {xbox} (QQ {qq})",
+            "qq_bind_verify_failed": "QQ verification failed ({reason}); please check and retry, or contact an admin",
+            "qq_bind_no_pillow": "Self-service QQ binding requires the Pillow image library; ask an admin to bind for you or install pillow on the server",
+            "qq_bind_reason_default_avatar": "QQ number does not exist or uses the default avatar",
+            "qq_bind_reason_mismatch": "avatars do not match",
+            "qq_bind_reason_api_error": "avatar service is temporarily unavailable",
+            "qq_bind_reason_rate_limited": "too many attempts, please retry later",
+            "qq_bind_reason_no_avatar": "avatar information missing",
+            "qq_bind_reason_no_pillow": "Pillow library missing",
+            "qq_bind_verify_disabled": "QQ number binding requires avatar verification, which is currently disabled (qq_bind_verify_enable)",
+            "qq_bind_reason_verify_timeout": "Verification request timed out (no response from the gateway); please retry later",
+            "qq_bind_manual_pending": "Bind request received: QQ {qq} → {xbox}. An admin must send \"{keyword} @applicant\" within {window}s to confirm",
+            "qq_bind_manual_admin_only": "Bind confirmation is restricted to bot administrators",
+            "qq_bind_manual_bad_target": "No matching pending bind request (it may have expired or already been confirmed)"
         },
         "log": {
             "parse_error": "whitelist.json parse failed, reset to empty list",
@@ -499,7 +536,7 @@
             "command_exception": "Whitelist command exception: /{cmd} -> {exc}",
             "no_output": "no command output",
             "webui_unbind": "WebUI unbind whitelist: QQ {qq} -> {xbox}",
-            "bind_success": "QQ {user_id} bound whitelist: {xbox}",
+            "bind_success": "QQ {user_id} bound: {xbox}",
             "unbind_success": "QQ {user_id} unbound whitelist: {xbox}",
             "left_group_removed": "QQ {user_id} left group, automatically removed whitelist: {xbox}",
             "left_group_remove_failed": "QQ {user_id} left group, whitelist removal failed: {xbox} -> {detail}",
@@ -509,11 +546,14 @@
             "record_not_exist": "Record does not exist",
             "record_modified": "Binding record was modified by another operation, please refresh and retry",
             "unbind_sync_success": "Unbound and whitelist removed: {xbox}",
-            "save_failed": "Failed to persist whitelist, in-memory change rolled back: {path} -> {exc}"
+            "save_failed": "Failed to persist whitelist, in-memory change rolled back: {path} -> {exc}",
+            "qq_bind_rejected": "QQ bind verification rejected: {user_id} -> QQ {qq} ({reason})"
         },
         "domain_qq": "QQ Number Whitelist",
         "domain_official": "OpenID Whitelist",
-        "openid": "OpenID"
+        "openid": "OpenID",
+        "bound_qq": "Bound QQ",
+        "verified": "Verified by"
     },
     "subplugins": {
         "title": "Sub-plugins",
@@ -571,6 +611,9 @@
         "install_title": "Install Sub-plugin",
         "install_drop_hint": "Click to select or drop a .zip sub-plugin package",
         "install_drop_desc": "Package must contain main.py (lumen.json optional). Max 64MB.",
+        "install_drop_desc_member": "Relayed to \"{server}\" over the cluster channel, max 180KB; larger packages should use URL install",
+        "install_global_too_large": "Package exceeds 180KB and cannot be distributed over the cluster channel; use URL install or copy manually on each server",
+        "install_remote_zip_too_large": "Upload exceeds 180KB and cannot be relayed to \"{server}\"; use URL install or upload on that server's local panel",
         "install_url_title": "Or install from URL",
         "install_url_placeholder": "https://example.com/plugin.zip",
         "install_url_button": "Download & Install",
@@ -671,7 +714,9 @@
         "es_reload_prompt": "Endstone plugin package is in place. Reload the whole server now (equivalent to /reload)?\nThe web UI goes offline briefly and refreshes automatically afterwards.",
         "es_reload_later": "Reload postponed; restart or reload manually later",
         "es_reload_failed": "Failed to start full server reload",
-        "es_file_only": "Only .whl / .zip plugin packages are supported"
+        "es_file_only": "Only .whl / .zip plugin packages are supported",
+        "config_no_config": "This subplugin has no config form",
+        "config_file_remote_disabled": "File items cannot be edited remotely (operate on the target server directly)"
     },
     "logs": {
         "title": "Real-time Logs",
@@ -681,6 +726,7 @@
         "status_connecting": "Connecting...",
         "status_connected": "Realtime stream connected",
         "status_load_failed": "History load failed",
+        "status_member_empty": "No logs from \"{server}\" yet (shown once the server boots or emits logs)",
         "status_ok": "Realtime connection OK",
         "status_reconnecting": "Connection lost, reconnecting...",
         "stream_connected_msg": "Real-time log stream connected",
@@ -730,6 +776,8 @@
         "webui_started": "[WebUI] Web panel started: {url}",
         "webui_listening_all": "[WebUI] Listening on all network interfaces (0.0.0.0); LAN devices can access via this machine's IP:{port}",
         "webui_port_failed": "[WebUI] Port {port} listen failed: {error}",
+        "webui_port_retry": "[WebUI] Port {port} in use, trying {next_port}…",
+        "webui_port_retry_used": "[WebUI] Port {requested} in use, panel switched to {actual}",
         "webui_stopped": "[WebUI] Web panel stopped",
         "webui_api_registered": "[WebUI] Registered plugin API: {method} {path}",
         "webui_config_registered": "[WebUI] Registered plugin config form: {name}",
@@ -737,7 +785,7 @@
         "death_fallback": "{player} died",
         "command": {
             "description": "LumenBridge chat sync management command",
-            "usage": "/lumen (status|reload|say|plugins|pip|update|password|webui-host)<action: LumenAction> [message: message]",
+            "usage": "/lumen (status|reload|say|plugins|pip|update|password|webui-host|cluster)<action: LumenAction> [message: message]",
             "permission_desc": "Allow using /lumen management commands",
             "status_title": "===== LumenBridge Status =====",
             "status_version": "Version: {version}",
@@ -755,6 +803,12 @@
             "state_enabled": "Enabled",
             "state_disabled": "Disabled",
             "state_not_initialized": "Not initialized",
+            "cluster_not_configured": "Cluster not configured (standalone mode)",
+            "cluster_title": "===== LumenBridge Cluster (role: {role}) =====",
+            "cluster_listen": "Bus listening: {addr}",
+            "cluster_member": " - {name}: {players} players, v{version}",
+            "cluster_no_members": "No members connected",
+            "cluster_gateway": "Gateway: {url}",
             "reloading": "Reloading LumenBridge...",
             "reload_success": "Config, rules and sub-plugins reloaded ({rules} rules, {subplugins} sub-plugins). Connection parameter changes require server restart.",
             "reload_failed": "Reload failed: {error}",
@@ -805,9 +859,14 @@
             "webui_host_all_hint": "\nNote: listening on all network interfaces; LAN devices can access via this machine's IP:{port}",
             "webui_host_staged": "Listen address {host} saved to config (WebUI currently disabled, takes effect on next start)",
             "webui_host_failed": "Failed to change listen address: {error}",
-            "status_no_group": "Not configured"
+            "status_no_group": "Not configured",
+            "cluster_pending": "Commands awaiting receipts: {count}",
+            "cluster_recent": "Recent commands: {recent}",
+            "cluster_replay": "Replay buffer: {count} events",
+            "cluster_send_fail": "Downlink send failures: {count}"
         },
-        "tagline": "Endstone group-server bridge framework"
+        "tagline": "Endstone group-server bridge framework",
+        "config_unknown_keys_stripped": "Unknown config keys detected (legacy or typo), stripped automatically: {keys}"
     },
     "adapter": {
         "connecting": "Connecting to OneBot server: {target}",
@@ -836,7 +895,8 @@
         "send_queue_dropped_detail": "Send queue full; dropped pending message: action={action} target={target}",
         "dispatch_queue_dropped": "Event dispatch queue full (handlers blocked too long); dropped the oldest inbound event",
         "mode_forward": "Forward WebSocket",
-        "mode_reverse": "Reverse WebSocket"
+        "mode_reverse": "Reverse WebSocket",
+        "reconnect_gave_up": "Giving up automatic reconnect after {attempts} consecutive failures (target: {target}). Fix the connection config and reload connections in the panel"
     },
     "chat_sync": {
         "log": {
@@ -866,7 +926,7 @@
             "welcome_upgraded": "Built-in welcome rule upgraded to the @-mention version"
         },
         "reply": {
-            "not_bound": "This user has not bound whitelist",
+            "not_bound": "This user has not bound an account",
             "unknown_user": "Unknown user",
             "online_players_count": "Online players: {a}/{b}",
             "online_players_list": "Online players list:",
@@ -882,7 +942,7 @@
             "exec_failed": "Execution failed: command does not exist or server rejected",
             "query_result": "Query result: $xbox",
             "exec_result": "Execution result: $result",
-            "welcome_new": "Welcome new member! Send \"bind_whitelist<your_game_id>\" to join the server"
+            "welcome_new": "Welcome new member! Send \"bind <your_game_id>\" to join the server"
         }
     },
     "subplugin_runtime": {
@@ -987,6 +1047,7 @@
             "password_error": "Incorrect password",
             "not_started": "Not started",
             "invalid_config": "Invalid configuration data",
+            "invalid_config_detail": "Invalid configuration data: {error}",
             "config_saved": "Saved successfully. Connection parameters (ws_type/target/token etc.) require /lumen reload or restart to take effect",
             "rules_must_be_array": "Rules must be an array",
             "rules_test_invalid": "Test message cannot be empty and must be at most 2000 characters",
@@ -1064,7 +1125,17 @@
             "updates_disabled": "Framework updates are disabled",
             "updates_unavailable": "Update service unavailable",
             "url_filename_invalid": "URL filename invalid (must be .whl / .zip)",
-            "write_plugins_failed": "Failed to write to plugins directory: {error}"
+            "write_plugins_failed": "Failed to write to plugins directory: {error}",
+            "cluster_gateway_only": "This operation is available on the gateway only",
+            "cluster_rpc_kind_rejected": "Cluster batch operation rejected kind: {kind}",
+            "cluster_servers_required": "Select at least one target server",
+            "cluster_batch_limit": "Batch operations accept at most {limit} servers",
+            "cluster_config_forbidden": "Batch apply must not include these config sections: {keys}",
+            "cluster_payload_too_large": "Payload exceeds the cluster channel limit (256KB), reduce and retry",
+            "cluster_member_not_found": "Member {name} is not online",
+            "cluster_kicked": "Member {name} disconnected",
+            "cluster_sync_too_large": "Cluster sync download exceeds the size limit",
+            "nodescope_global_forbidden": "This operation targets the gateway host (cluster-global resource) and is unavailable in a member proxy panel ({server}); switch back to the primary panel."
         }
     },
     "config_labels": {
@@ -1222,7 +1293,7 @@
             "section": "Whitelist Binding",
             "enable": {
                 "label": "Enable whitelist binding",
-                "desc": "Allow QQ users to bind whitelist"
+                "desc": "Allow QQ users to bind game accounts"
             },
             "auto_add": {
                 "label": "Auto add whitelist",
@@ -1243,6 +1314,34 @@
             "remove_on_leave": {
                 "label": "Remove on group leave",
                 "desc": "Remove the player's whitelist entry when the QQ user leaves the group"
+            },
+            "official_qq_bind_enable": {
+                "label": "Enable QQ number binding",
+                "desc": "Allow official bot users to bind a QQ number to their game account (official domain only)"
+            },
+            "qq_bind_verify_enable": {
+                "label": "Enable avatar verification",
+                "desc": "Compare avatars when self-binding a QQ number (requires Pillow)"
+            },
+            "qq_bind_avatar_threshold": {
+                "label": "Avatar similarity threshold",
+                "desc": "Perceptual-hash Hamming distance threshold, 0-16, lower is stricter (default 6)"
+            },
+            "qq_bind_rate_limit": {
+                "label": "Verification rate limit",
+                "desc": "Max verifications per user per 10 minutes; 0 means unlimited"
+            },
+            "official_qq_bind_mode": {
+                "label": "QQ bind verification mode",
+                "desc": "How a bind request is verified; choosing manual reveals admin-confirmation fields"
+            },
+            "official_qq_bind_manual_window": {
+                "label": "Pending request validity (seconds)",
+                "desc": "An unconfirmed bind request expires after this long"
+            },
+            "official_qq_bind_confirm_keyword": {
+                "label": "Admin confirm keyword",
+                "desc": "Admins send this keyword (followed by @applicant or the QQ number) to confirm a bind"
             }
         },
         "regex_engine": {
@@ -1328,6 +1427,10 @@
             "forward_cancelled": {
                 "label": "Forward Cancelled Chats",
                 "desc": "Whether chats cancelled by other plugins/addons still forward to QQ: auto = smart detection via broadcast evidence (reformatted chat forwards, mute/filter blocks); always = always forward; never = never forward cancelled chats"
+            },
+            "prefix_server_name": {
+                "label": "Prefix server name on messages",
+                "desc": "Prepend \"[server name]\\n\" to every QQ message sent by the plugin/regex rules (newline separated); cluster member messages get their source server's name. Not injected without a server name"
             }
         },
         "pip": {
@@ -1395,6 +1498,13 @@
                 "allow_player": {
                     "label": "Allow non-operators",
                     "desc": "Allow non-operator players to run /lumen pip"
+                }
+            },
+            "cluster": {
+                "section": "cluster Command",
+                "allow_player": {
+                    "label": "Allow non-operators",
+                    "desc": "Allow non-operator players to run /lumen cluster to view cluster status"
                 }
             }
         },
@@ -1585,6 +1695,7 @@
         "connection": "Connection",
         "sync": "Chat Sync",
         "chat": "Chat Forwarding",
+        "cluster": "Cluster",
         "whitelist": "Whitelist",
         "regex_engine": "Regex Engine",
         "webui": "Web Panel",
@@ -1718,6 +1829,7 @@
         "load_error": "Failed to parse adapter config file ({error}), file skipped",
         "legacy_layout_hint": "Legacy single-file storage (connections.json) detected and loaded for this session; saving any config will switch to the new per-type layout (connections/ directory). Run the migration script migrate_storage.py for a full migration including data files",
         "adapter_invalid": "Adapter \"{name}\" ({id}) has invalid config, skipped: {error}",
+        "sync_migrated": "Migrated chat-sync settings of adapter \"{name}\" to the cluster adapter card (server-level config)",
         "load_failed": "Failed to load connections",
         "create_failed": "Failed to create adapter",
         "created": "Adapter created",
@@ -1736,12 +1848,9 @@
         "add_adapter": "Add Adapter",
         "add_title": "Add Adapter",
         "edit_title": "Adapter Settings",
-        "hint": "OneBot cards connect directly to OneBot v11 implementations (NapCat / Lagrange etc.); AstrBot cards link to the astrbot_plugin_lumenbridge plugin, extending chat bridging to all platforms supported by AstrBot; QQ Official cards use the official Open Platform API with no protocol implementation needed. Changes apply instantly without restart.",
+        "hint": "OneBot cards connect directly to OneBot v11 implementations (NapCat / Lagrange etc.); QQ Official cards use the official Open Platform API with no protocol implementation needed. Changes apply instantly without restart.",
         "type_websocket": "OneBot",
         "type_websocket_desc": "Connect directly to a OneBot v11 implementation (NapCat / Lagrange / LLOneBot etc.)",
-        "type_astrbot": "AstrBot",
-        "type_astrbot_desc": "Link to the AstrBot plugin, extending to all platforms AstrBot supports",
-        "not_recommended": "Not recommended",
         "type_qqofficial": "QQ Official Bot",
         "type_qqofficial_desc": "Official QQ Open Platform API (AppID + Secret), no protocol implementation needed, supports group and C2C direct chat",
         "qqofficial_ws_mode": "Official Gateway",
@@ -1805,7 +1914,6 @@
         "bot_qq_qqofficial_hint": "Official bots also have a QQ number; fill it in to fetch nickname and avatar (the AppID is not a QQ number)",
         "admin_qq": "Admin QQ list",
         "main_group": "Group chat IDs",
-        "groups_on_astrbot": "For AstrBot adapters, group/session IDs are configured as UMO entries in the AstrBot plugin (astrbot_plugin_lumenbridge).",
         "sync_section": "Game-Chat Bridge",
         "name_ok": "OK",
         "name_cancel": "Cancel",
@@ -1840,6 +1948,27 @@
         "section_advanced": "Advanced",
         "enable_hint": "When off, this adapter stops sending and receiving",
         "item_count": "{n} items",
+        "sync_moved_hint": "Chat-sync settings have moved to the cluster adapter card (server-level, per server)",
+        "sync_server_level_hint": "Server-level setting: each server (gateway and members) configures its own card, and messages that server sends to QQ (join / death / chat notices) are gated and rendered by it. A member card can be edited from the gateway panel by selecting that member; it is the same data as the member's own panel (edit once, effective everywhere).",
+        "routing_section": "QQ group routing (optional)",
+        "routing_hint": "Route each server's outgoing messages to specific groups (group IDs for OneBot, openids for QQ Official, comma-separated). Servers not listed send to all groups; conversation replies still go to the origin group — routing applies to broadcast messages only.",
+        "routing_default_groups": "Default target groups",
+        "routing_default_hint": "Used for servers not configured above; empty = send to all groups",
+        "routing_server_ph": "Server name (e.g. Server1)",
+        "routing_groups_ph": "Group IDs, comma-separated (e.g. 111,222)",
+        "routing_add_server": "+ Add server route",
+        "member_role_empty": "Local QQ adapters are hidden in member mode (QQ traffic is relayed by the gateway); only the cluster card is shown.",
+        "member_view_load_failed": "Failed to load member connection info: {error}",
+        "member_view_server_name": "Name",
+        "member_view_hint": "This member's QQ connections are managed by the gateway (adapter cards on the gateway panel); only server-level behavior is configured here: chat-sync, cross-server chat, degrade notice.",
+        "member_view_adapter_managed": "Managed by gateway",
+        "member_view_adapters_title": "QQ adapter status",
+        "member_view_adapter_name": "Name",
+        "member_view_adapter_type": "Type",
+        "member_view_adapter_status": "Status",
+        "member_view_adapter_note": "Note",
+        "member_view_no_adapters": "No local QQ adapters on this member (QQ connections are disabled in member role)",
+        "member_view_save_hint": "Saves to this member's cluster card",
         "name_placeholder": "Adapter name",
         "admin_openid": "Admin OpenID list",
         "bindkey_button": "Get bind key",
@@ -1854,10 +1983,42 @@
         "bindkey_expired": "Key expired",
         "bindkey_once_badge": "Shown once",
         "bindkey_warn": "The key is shown only once and cannot be viewed again after closing; issuing a new key immediately destroys the old one.",
-        "bindkey_generate_failed": "Failed to generate bind key"
+        "bindkey_generate_failed": "Failed to generate bind key",
+        "type_cluster": "Server cluster",
+        "type_cluster_desc": "Manage multiple servers from one group: the gateway holds all bot connections, members join via the internal bus, with synced chat and remote governance.",
+        "cluster_section_basic": "Role & identity",
+        "cluster_section_connection": "Connection",
+        "cluster_section_advanced": "Advanced",
+        "cluster_role": "Cluster role",
+        "cluster_role_hint": "standalone = single server (other fields inactive); gateway = main server; member = attached server",
+        "cluster_enabled": "Enable cluster adapter",
+        "cluster_enabled_hint": "Off = single-server behavior: no connect, no listen, no server-select page; settings kept for re-enabling",
+        "cluster_server_name": "Cluster server name",
+        "cluster_server_name_hint": "Unique identity in the cluster: 1-32 letters/digits/underscore/hyphen/CJK, no spaces",
+        "cluster_listen": "Internal bus listen address",
+        "cluster_listen_hint": "Gateway role only, host:port (local-only by default)",
+        "cluster_gateway_url": "Gateway URL",
+        "cluster_gateway_url_hint": "Member role only, ws:// or wss://",
+        "cluster_token": "Cluster handshake token",
+        "cluster_token_hint": "Same plaintext for both roles; hashed automatically on the gateway side when saved",
+        "cluster_heartbeat": "Heartbeat interval (seconds)",
+        "cluster_member_timeout": "Member heartbeat timeout (seconds)",
+        "cluster_cross_server_chat": "Cross-server chat (in-game server ↔ server)",
+        "cluster_auth_max_failures": "Auth failure lock threshold",
+        "cluster_auth_lock_seconds": "Lock duration (seconds)",
+        "cluster_replay": "Event replay",
+        "cluster_replay_buffer_size": "Replay buffer size (0 = off)",
+        "cluster_replay_ttl": "Replay TTL (seconds)",
+        "cluster_degrade_notify": "Degrade broadcast on disconnect",
+        "cluster_member_webui": "Member panel governance (readonly banner after connect)",
+        "cluster_card_exists": "A cluster card already exists (only one allowed); edit the existing card",
+        "cluster_card_role_standalone": "Inactive (standalone)",
+        "cluster_card_role_gateway": "Gateway",
+        "cluster_card_role_member": "Member"
     },
     "hub": {
         "stop_failed": "Failed to stop adapter {name}: {error}",
+        "start_failed": "Failed to start adapter {name}: {error}",
         "adapter_started": "Adapter {name} started",
         "no_enabled_adapters": "No enabled & fully configured adapter. Skipping connection startup (configure in WebUI \"Connections\")."
     },
@@ -1915,7 +2076,8 @@
         "ban_ok": "[QQOfficial] Set mute for member {member} in group {group} ({seconds} s, 0 = lifted)",
         "ban_batch_limit": "[QQOfficial] Batch mute allows up to 10 members per call, truncated (got {count})",
         "ban_batch_ok": "[QQOfficial] Batch muted {count} members in group {group}",
-        "group_info_official_failed": "[QQOfficial] Official group info endpoint unavailable (usually whitelist-only), falling back to local data: {error}"
+        "group_info_official_failed": "[QQOfficial] Official group info endpoint unavailable (usually whitelist-only), falling back to local data: {error}",
+        "reconnect_gave_up": "[QQOfficial] Giving up automatic reconnect after {attempts} consecutive failures (AppID: {app_id}). Check AppID/AppSecret and reload connections in the panel"
     },
     "openid": {
         "group": "This group's ID: {id}",
@@ -1928,5 +2090,105 @@
     },
     "chatsync": {
         "no_broadcast_target": "[Bridge] Adapter {adapter} has no configured group list and no discovered groups yet; broadcast skipped (official adapters learn targets from incoming group messages)"
+    },
+    "cluster": {
+        "gateway_started": "Cluster bus listening on {addr}, waiting for members to join",
+        "member_webui_disabled": "[cluster] Connected to gateway, member panel closed (cluster.member_webui=false)",
+        "member_webui_restored": "[cluster] Lost gateway connection, member panel restored",
+        "gateway_start_failed": "Cluster bus failed to start (port busy or permission denied); members cannot join",
+        "member_started": "Cluster member started, connecting to gateway {url}",
+        "server_chat_format": "[{server}] {sender}: {text}",
+        "receipt_offline": "offline, not executed",
+        "receipt_timeout": "timed out, no receipt",
+        "exec_done": "executed",
+        "exec_result": "Result: {result}",
+        "member_module_unavailable": "member module unavailable",
+        "relay_name": "Cluster relay {id}",
+        "relay_default_name": "Cluster relay",
+        "relay_mode_name": "Cluster relay",
+        "member_degraded": "Connection to the gateway lost; group-server bridge is temporarily unavailable (auto-reconnecting)",
+        "member_restored": "Connection to the gateway restored; group-server bridge is back",
+        "connection_reloaded": "Cluster connection hot-reloaded from the latest card (role: {role})"
+    },
+    "clusterui": {
+        "members_unit": "members",
+        "select_title": "Choose a server to manage",
+        "select_subtitle": "Cluster gateway is ready — pick the gateway for the regular panel, or a member server for proxy management",
+        "select_local_badge": "Gateway",
+        "select_local_desc": "Open the local management panel (with cross-server aggregate views)",
+        "select_member_badge": "Member",
+        "select_member_desc": "Enter proxy management mode for this server (reads via cluster channel)",
+        "select_enter": "Manage",
+        "capsule_current": "Managing: {server}",
+        "capsule_switch": "Switch",
+        "apply_global_confirm": "{n} member server(s) online. Apply \"{op}\" to them as well?",
+        "apply_global_ok": "\"{op}\" synced to member servers",
+        "apply_global_fail": "\"{op}\" sync had failures",
+        "member_offline_fallback": "Member \"{server}\" is offline, switched back to the gateway panel",
+        "role_gateway": "Gateway",
+        "link_ok": "Bus online",
+        "link_down": "Bus offline",
+        "col_players": "Players",
+        "col_cpu": "CPU",
+        "col_memory": "Memory",
+        "col_latency": "Latency",
+        "token_confirm": "Regenerate the cluster token? The old token is invalidated immediately; all members must update.",
+        "token_failed": "Token generation failed: {error}",
+        "token_modal_title": "New cluster token (shown once)",
+        "token_once_warning": "The plaintext is shown only this once and cannot be viewed again; only the hash is stored. Copy it now and distribute to member servers.",
+        "token_copied": "Copied to clipboard",
+        "token_copy_failed": "Copy failed, please select and copy manually",
+        "gateway_only_hint": "This action is gateway-only",
+        "offline_tag": "offline",
+        "reason_offline": "member offline",
+        "reason_inflight_full": "inflight limit reached (4), retry later",
+        "reason_no_capability": "member too old for this operation (upgrade the member)",
+        "reason_no_gateway": "gateway not running",
+        "reason_busy": "member busy",
+        "reason_rpc_timeout": "member timed out",
+        "reason_payload_too_large": "payload exceeds the 256KB limit",
+        "reason_bad_request": "invalid arguments",
+        "reason_unknown_kind": "member does not support this operation",
+        "pick_members_title": "Select servers to install onto ({op})",
+        "pick_members_hint": "{n} online members available; each downloads from the same URL and verifies sha256.",
+        "pick_members_apply": "Install",
+        "pick_members_empty": "Select at least one server",
+        "reason_toggle_failed": "subplugin missing, manifest broken or write failed",
+        "reason_not_found": "target not found",
+        "reason_no_subplugin_manager": "subplugin manager not ready",
+        "reason_download_failed": "download failed (see detail in parentheses: network/certificate/DNS)",
+        "reason_install_error": "install error (see detail in parentheses)",
+        "reason_install_timeout": "server main thread busy, install timed out (verify via subplugin list later)",
+        "reason_invalid_url": "download URL is not http/https",
+        "reason_host_not_allowed": "download host not in member allowlist (add it in member WebUI security settings)",
+        "member_page_forbidden": "Member panel cannot open gateway-local custom pages (open it on that server's own panel)",
+        "self_server": "this server",
+        "config_batch_skipped": "Skipped forbidden keys: {keys} (member identity & panel safety are excluded from batch)",
+        "config_batch_empty": "Nothing to apply after filtering forbidden keys",
+        "audit_button": "Cluster audit",
+        "audit_time": "Time",
+        "audit_action": "Action",
+        "audit_target": "Target",
+        "audit_actor": "Actor",
+        "audit_detail": "Detail",
+        "audit_empty": "No audit entries yet",
+        "audit_load_failed": "Audit load failed: {error}",
+        "switch_title": "Server Management",
+        "switch_open": "Switch Server",
+        "switch_hint": "Click any card to enter its panel. Member panels show a persistent capsule to prevent mistakes.",
+        "select_foot_hint": "Member panels are proxied: all reads/writes are forwarded to the target server. Use the top capsule to switch back anytime.",
+        "select_local_self": "local",
+        "member_read_failed": "Failed to read member data",
+        "member_write_ok": "Applied to {server} ({op})",
+        "member_write_fail": "Failed to apply to {server} ({op}): {error}",
+        "member_whitelist_readonly": "member, read-only",
+        "member_task_note": "Dispatched to {server} running in background (no live progress window); refresh the list afterwards to confirm.",
+        "nodescope_global_forbidden": "This operation targets the gateway host (cluster-global resource) and is disabled in the member proxy panel; switch back to the primary panel.",
+        "nodescope_framework_hint": "Framework updates and server reloads are gateway-global operations, disabled in the member proxy panel.",
+        "panel_target": "Panel Target",
+        "token_regen_button": "Regenerate Token"
+    },
+    "chat": {
+        "prefix_server_name": "[{server}] "
     }
 }

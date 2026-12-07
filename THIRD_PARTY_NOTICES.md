@@ -32,7 +32,7 @@
   （`$rawMessage` / `$card` / `$role` / `$messageId` / `$selfId` / `$domain`）与
   热重载；
 - 管理员角色体系独立实现（后台管理员角色为 `lumenadmin`，无迁移逻辑）；
-- 多适配器并行引擎、QQ 官方机器人适配器、AstrBot 中继、WebUI、子插件体系、
+- 多适配器并行引擎、QQ 官方机器人适配器、WebUI、子插件体系、
   插件市场、pip 包管理等为 LumenBridge 原创实现。
 
 ## endstone-qqsync-plugin

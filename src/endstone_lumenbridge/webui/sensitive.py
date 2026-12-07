@@ -17,12 +17,20 @@ CONFIG_LABEL_KEYS: dict[str, str] = {
     "language": "language",
     "chat": "chat.section",
     "chat.forward_cancelled": "chat.forward_cancelled",
+    "chat.prefix_server_name": "chat.prefix_server_name",
     "whitelist": "whitelist.section",
     "whitelist.enable": "whitelist.enable",
     "whitelist.auto_add": "whitelist.auto_add",
     "whitelist.bind_keyword": "whitelist.bind_keyword",
     "whitelist.unbind_keyword": "whitelist.unbind_keyword",
     "whitelist.remove_on_leave": "whitelist.remove_on_leave",
+    "whitelist.official_qq_bind_enable": "whitelist.official_qq_bind_enable",
+    "whitelist.qq_bind_verify_enable": "whitelist.qq_bind_verify_enable",
+    "whitelist.qq_bind_avatar_threshold": "whitelist.qq_bind_avatar_threshold",
+    "whitelist.qq_bind_rate_limit": "whitelist.qq_bind_rate_limit",
+    "whitelist.official_qq_bind_mode": "whitelist.official_qq_bind_mode",
+    "whitelist.official_qq_bind_manual_window": "whitelist.official_qq_bind_manual_window",
+    "whitelist.official_qq_bind_confirm_keyword": "whitelist.official_qq_bind_confirm_keyword",
     "regex_engine": "regex_engine.section",
     "regex_engine.enable": "regex_engine.enable",
     "regex_engine.only_on_main": "regex_engine.only_on_main",
@@ -66,6 +74,7 @@ CONFIG_LABEL_KEYS: dict[str, str] = {
     "commands.update.allow_player": "commands.update.allow_player",
     "commands.pip.allow_in_game": "commands.pip.allow_in_game",
     "commands.pip.allow_player": "commands.pip.allow_player",
+    "commands.cluster.allow_player": "commands.cluster.allow_player",
 }
 
 
@@ -81,7 +90,53 @@ def build_config_labels() -> dict[str, dict[str, str]]:
                 "label": _t(f"config_labels.{label_key}.label"),
                 "desc": _t(f"config_labels.{label_key}.desc"),
             }
+        # 表单控件元数据：多选项字段渲染为自实现下拉、字段按前置条件显隐
+        widget = CONFIG_WIDGETS.get(path)
+        if widget:
+            result[path]["widget"] = widget
     return result
+
+
+# 表单控件元数据：随 /api/config/labels 下发，前端据此渲染控件形态，
+# 替代硬编码特判——新增多选项字段只需在此登记，前端零改动。
+# select.options 的 label_key 由前端按界面语言 t() 解析（与插件后端语言解耦）。
+CONFIG_WIDGETS: dict[str, dict[str, Any]] = {
+    "language": {
+        "select": {
+            "options": [
+                {"value": "auto", "label_key": "config.language_options.auto"},
+                {"value": "en", "label_key": "config.language_options.en"},
+                {"value": "zh_CN", "label_key": "config.language_options.zh_CN"},
+                {"value": "zh_TW", "label_key": "config.language_options.zh_TW"},
+            ],
+        },
+    },
+    "chat.forward_cancelled": {
+        "select": {
+            "options": [
+                {"value": "auto", "label_key": "config.forward_cancelled_options.auto"},
+                {"value": "always", "label_key": "config.forward_cancelled_options.always"},
+                {"value": "never", "label_key": "config.forward_cancelled_options.never"},
+            ],
+        },
+    },
+    # QQ 号绑定验证模式：下拉选择；manual 模式专属字段见下方 visible_when
+    "whitelist.official_qq_bind_mode": {
+        "select": {
+            "options": [
+                {"value": "avatar", "label_key": "config.official_qq_bind_mode_options.avatar"},
+                {"value": "manual", "label_key": "config.official_qq_bind_mode_options.manual"},
+            ],
+        },
+    },
+    # manual 模式专属：前置条件（模式 == manual）满足时才出现
+    "whitelist.official_qq_bind_manual_window": {
+        "visible_when": {"path": "whitelist.official_qq_bind_mode", "equals": "manual"},
+    },
+    "whitelist.official_qq_bind_confirm_keyword": {
+        "visible_when": {"path": "whitelist.official_qq_bind_mode", "equals": "manual"},
+    },
+}
 
 
 def mask_sensitive(obj: Any) -> None:

@@ -58,7 +58,7 @@ class EventDispatcher:
         message_id = pack.get("message_id")
         target_id = pack.get("group_id") if pack.get("group_id") else pack.get("user_id")
 
-        def _reply(msg: Any, quote: bool = False) -> None:
+        def _reply(msg: Any, quote: bool = False, *, no_prefix: bool = False) -> None:
             if target_id is None:
                 return
             sender = self._resolve_sender(source)
@@ -67,10 +67,12 @@ class EventDispatcher:
             segments = format_message(msg)
             if quote and message_id is not None:
                 segments.insert(0, reply_segment(message_id))
+            # no_prefix：调用方已自带服名前缀（集群聚合回执按段标注来源服），
+            # 跳过适配器层注入，避免 "[本服] [来源服] ..." 双重前缀。
             if message_type == "group":
-                sender.send_group_msg(target_id, segments)
+                sender.send_group_msg(target_id, segments, no_prefix=no_prefix)
             else:
-                sender.send_private_msg(target_id, segments)
+                sender.send_private_msg(target_id, segments, no_prefix=no_prefix)
 
         return _reply
 

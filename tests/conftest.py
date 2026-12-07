@@ -1,8 +1,12 @@
 """pytest 兼容层：
 1. 为脚本风格测试提供 tmp fixture（映射到 tmp_path）；
-2. 收集前统一注入最小 endstone stub（仅当真实 endstone 不可导入时），
+2. 收集前统一注入 src 路径（与各测试文件的 parents[2] 样板等价，双保险）；
+3. 收集前统一注入最小 endstone stub（仅当真实 endstone 不可导入时），
    使离线沙箱中引用 endstone 符号（plugin.py / whitelist.py / regex_engine.py /
    subplugin/context.py 等）的模块也能被正常导入与收集。
+
+测试按主题分子目录（cluster / webui / onebot / subplugin / qq_bind / core /
+system），本 conftest 位于 tests/ 根，对全部子目录生效。
 """
 
 from __future__ import annotations
@@ -12,6 +16,11 @@ import types
 from pathlib import Path
 
 import pytest
+
+_ROOT = Path(__file__).resolve().parents[1]
+_SRC = str(_ROOT / "src")
+if _SRC not in sys.path:
+    sys.path.insert(0, _SRC)
 
 
 def _ensure_module(name: str) -> types.ModuleType:

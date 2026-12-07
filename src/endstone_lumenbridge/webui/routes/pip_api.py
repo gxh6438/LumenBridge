@@ -23,6 +23,8 @@ def _valid_package(p: Any) -> bool:
 class PipApi(RouteMixin):
 
     def api_pip_install(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板 pip 须走 pip.install rpc
+            return
         body = self.read_json_dict()
         if body is None:
             return
@@ -43,6 +45,8 @@ class PipApi(RouteMixin):
         self._send_json({"code": 200, "data": {"task_id": task_id}})
 
     def api_pip_uninstall(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板 pip 须走 pip.uninstall rpc
+            return
         body = self.read_json_dict()
         if body is None:
             return
@@ -76,7 +80,7 @@ class PipApi(RouteMixin):
             else:
                 pkgs = mgr.list_packages()
                 self.webui._pip_list_cache = (now, pkgs)
-        from ...pip_manager import PROTECTED_PACKAGES, _normalize
+        from ...ecosystem.pip_manager import PROTECTED_PACKAGES, _normalize
 
         protected_norm = {_normalize(p) for p in PROTECTED_PACKAGES}
         result = []

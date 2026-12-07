@@ -14,8 +14,8 @@ from typing import Any
 from .i18n import t as _t
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    # ══════════════ 一、核心：聊天互通 ══════════════
     # connection / admin_qq / main_group / sync 由适配器卡片单独配置（见 connections.ConnectionManager）
-    "debug": False,
 
     # 聊天转发：
     # - forward_cancelled: 被(其他插件/addon)取消的聊天是否仍转发到 QQ
@@ -24,18 +24,36 @@ DEFAULT_CONFIG: dict[str, Any] = {
     #   never  = 取消即不转发（最严格）
     "chat": {
         "forward_cancelled": "auto",
+        # 消息前置服务器名（多服）：开启后插件/正则发出的每条 QQ 消息最前面
+        # 注入 "[本服名]\n"（换行分隔保持美观）；集群成员消息由主服注入其来源服名。
+        # 空服名（单服未配置集群卡片服名）时不注入，行为与关闭一致
+        "prefix_server_name": True,
     },
 
-    # "auto" = 启动时自动检测 Endstone 服务器语言
-    "language": "auto",
+    # ══════════════ 二、核心：白名单与绑定 ══════════════
 
     "whitelist": {
         "enable": True,
         "auto_add": True,
-        "bind_keyword": "绑定白名单",
-        "unbind_keyword": "解绑白名单",
+        "bind_keyword": "绑定",
+        "unbind_keyword": "解绑",
         "remove_on_leave": True,
+        # QQ 号绑定：仅 QQ 官方域生效（个人号域的 user_id 本身就是 QQ 号）；
+        # 成员与管理员同权自助直绑（头像验证）
+        "official_qq_bind_enable": False,
+        "qq_bind_verify_enable": True,
+        "qq_bind_avatar_threshold": 6,   # 头像 pHash 汉明距离阈值（0-16，越小越严）
+        "qq_bind_rate_limit": 3,         # 同一 openid 10 分钟内验证次数上限，0=不限（默认 3 防刷头像下载）
+        # Phase 3：绑定验证模式。avatar（默认）=头像 pHash 比对；
+        # manual = 不验头像，申请人先发起绑定、管理员在窗口内发送确认关键词后生效
+        "official_qq_bind_mode": "avatar",
+        # manual 模式待确认申请有效期（秒）：超期自动作废
+        "official_qq_bind_manual_window": 300,
+        # manual 模式管理员确认关键词（前缀匹配，后接 @申请人或 QQ 号）
+        "official_qq_bind_confirm_keyword": "确认绑定",
     },
+
+    # ══════════════ 三、核心：正则触发引擎 ══════════════
 
     "regex_engine": {
         "enable": True,
@@ -43,6 +61,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "admin_debug": False,
         "command_timeout": 5.0,
     },
+
+    # 多服集群已迁移至连接卡片（connections.ConnectionManager 的 cluster
+    # 类型卡片）：角色 / 服名 / 监听地址 / 密钥等全部在连接配置页管理。
+
+    # ══════════════ 五、界面语言 ══════════════
+
+    # "auto" = 启动时自动检测 Endstone 服务器语言
+    "language": "auto",
+
+    # ══════════════ 六、Web 管理面板 ══════════════
 
     "webui": {
         "enable": True,
@@ -52,6 +80,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "secret": "",                      # 留空自动生成
     },
 
+    # ══════════════ 七、外观：背景图 ══════════════
+
     "background": {
         "enable": True,
         "api_url": "https://t.alcy.cc/fj",
@@ -60,11 +90,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "cache_seconds": 600,
     },
 
+    # ══════════════ 八、工具：pip 包管理 ══════════════
+
     "pip": {
         "enable": True,
         "index_url": "",                   # 留空=官方 PyPI；中文环境首次生成默认填腾讯源
         "timeout": 300,
     },
+
+    # ══════════════ 九、扩展：插件市场与更新 ══════════════
 
     "marketplace": {
         "enable": True,                    # 默认启用；只需填站点根地址，后台自动补全 /api/v1
@@ -84,6 +118,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "auto_update": True,
     },
 
+    # ══════════════ 十、命令权限 ══════════════
+
     "commands": {
         "allow_in_game": False,
         "status": {"allow_player": False},
@@ -91,11 +127,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "say": {"allow_player": False},
         "plugins": {"allow_player": False},
         "update": {"allow_player": False},
+        "cluster": {"allow_player": False},
         "pip": {
             "allow_in_game": False,
             "allow_player": False,
         },
     },
+
+    # ══════════════ 十一、调试 ══════════════
+
+    "debug": False,
 }
 
 class ConfigValidationError(ValueError):
@@ -165,6 +206,30 @@ def _validate_effective_config(config: dict[str, Any]) -> None:
     _require_range("marketplace.max_download_bytes", config["marketplace"]["max_download_bytes"], 1024 * 1024, 128 * 1024 * 1024)
     _require_range("marketplace.check_interval_seconds", config["marketplace"]["check_interval_seconds"], 60, 7 * 86400, "秒")
     _require_range("updates.timeout", config["updates"]["timeout"], 5, 120, "秒")
+    _require_range(
+        "whitelist.qq_bind_avatar_threshold",
+        config["whitelist"]["qq_bind_avatar_threshold"],
+        0,
+        16,
+    )
+    _require_range(
+        "whitelist.qq_bind_rate_limit",
+        config["whitelist"]["qq_bind_rate_limit"],
+        0,
+        1000,
+    )
+    mode = str(config["whitelist"].get("official_qq_bind_mode") or "avatar")
+    if mode not in ("avatar", "manual"):
+        raise ConfigValidationError(
+            "whitelist.official_qq_bind_mode 只能为 avatar（头像验证，默认）或 manual（管理员确认）"
+        )
+    _require_range(
+        "whitelist.official_qq_bind_manual_window",
+        config["whitelist"]["official_qq_bind_manual_window"],
+        60,
+        86400,
+        "秒",
+    )
 
     _require_http_url("background.api_url", config["background"]["api_url"])
     _require_http_url("pip.index_url", config["pip"]["index_url"])
@@ -181,7 +246,9 @@ def _validate_effective_config(config: dict[str, Any]) -> None:
 
 def _strip_deprecated_pip_fields(config: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """移除已废弃字段：pip.allow_all/allow_list、旧连接键、marketplace.report_api_key
-    （匿名会话无需密钥）。旧表单提交仍可能携带；其余未知键仍严格拒绝，连接键仅剥离不校验。
+    （匿名会话无需密钥）、多服 v1 的 whitelist.multi_server_all_reply（1.1.0 起回执
+    由主服聚合，键不复存在）。旧表单提交仍可能携带；其余未知键仍严格拒绝，
+    连接键仅剥离不校验。
     """
     sanitized = copy.deepcopy(config)
     changed = False
@@ -194,6 +261,10 @@ def _strip_deprecated_pip_fields(config: dict[str, Any]) -> tuple[dict[str, Any]
     market_config = sanitized.get("marketplace")
     if isinstance(market_config, dict) and "report_api_key" in market_config:
         market_config.pop("report_api_key", None)
+        changed = True
+    whitelist_config = sanitized.get("whitelist")
+    if isinstance(whitelist_config, dict) and "multi_server_all_reply" in whitelist_config:
+        whitelist_config.pop("multi_server_all_reply", None)
         changed = True
     for key in LEGACY_CONNECTION_KEYS:
         if key in sanitized:
@@ -214,19 +285,55 @@ def extract_legacy_connection(raw: dict[str, Any]) -> dict[str, Any]:
 def deep_merge(base: dict, override: dict) -> tuple[dict, bool]:
     """递归合并配置，返回 (合并结果, 是否有键被补全)。
 
+    结果键序与 base（DEFAULT_CONFIG）保持一致：override 里的未知键附加尾部。
     补全与嵌套 dict 均 deepcopy，防止 override 的内部引用污染 self.data。
     """
     patched = False
-    result = copy.deepcopy(override)
+    result: dict = {}
     for key, value in base.items():
-        if key not in result:
+        if key not in override:
             result[key] = copy.deepcopy(value)
             patched = True
-        elif isinstance(value, dict) and isinstance(result[key], dict):
-            merged, sub_patched = deep_merge(value, result[key])
+        elif isinstance(value, dict) and isinstance(override[key], dict):
+            merged, sub_patched = deep_merge(value, override[key])
             result[key] = merged
             patched = patched or sub_patched
+        else:
+            result[key] = copy.deepcopy(override[key])
+    for key, value in override.items():
+        if key not in base:
+            result[key] = copy.deepcopy(value)
     return result, patched
+
+
+def _strip_unknown_keys(data: dict[str, Any], schema: dict[str, Any], prefix: str = "") -> list[str]:
+    """就地剥离 schema 外的未知键（历史遗留/手改笔误），返回被剥键路径列表。
+
+    仅用于 load 场景（对旧文件的宽容迁移）：剥离并记日志而非整份回退默认，
+    用户自定义配置得以保留；WebUI 提交仍由 _validate_patch_shape 严格拒绝未知键。
+    """
+    removed: list[str] = []
+    for key in list(data.keys()):
+        path = f"{prefix}.{key}" if prefix else key
+        if key not in schema:
+            removed.append(path)
+            data.pop(key)
+        elif isinstance(data[key], dict) and isinstance(schema[key], dict):
+            removed.extend(_strip_unknown_keys(data[key], schema[key], path))
+    return removed
+
+
+def _order_follows_schema(raw: dict[str, Any], schema: dict[str, Any]) -> bool:
+    """检测 raw 键序是否与 schema 一致（忽略未知键，子对象递归）。"""
+    raw_keys = [k for k in raw if k in schema]
+    schema_keys = [k for k in schema if k in raw]
+    if raw_keys != schema_keys:
+        return False
+    for key in raw_keys:
+        if isinstance(raw[key], dict) and isinstance(schema[key], dict):
+            if not _order_follows_schema(raw[key], schema[key]):
+                return False
+    return True
 
 
 class ConfigManager:
@@ -278,6 +385,15 @@ class ConfigManager:
             self.legacy_connection = extract_legacy_connection(raw)
             self._raw, migrated = _strip_deprecated_pip_fields(raw)
             self.data, patched = deep_merge(DEFAULT_CONFIG, self._raw)
+            # 迁移（对旧文件宽容，而非整份回退默认）：
+            # 1) 剥离 schema 外未知键（历史遗留/笔误），剥离后必然通过形状校验；
+            # 2) 键序与 DEFAULT_CONFIG 不一致（历史版本排序）→ 重排写盘
+            removed = _strip_unknown_keys(self.data, DEFAULT_CONFIG)
+            if removed:
+                self.logger.warning(_t("plugin.config_unknown_keys_stripped", keys=", ".join(removed)))
+                patched = True
+            if not _order_follows_schema(self._raw, DEFAULT_CONFIG):
+                patched = True
             # 合并后校验跨字段约束（deep_merge 只补键不查值）；失败时回退默认配置并落盘修复
             try:
                 _validate_patch_shape(self.data, DEFAULT_CONFIG)

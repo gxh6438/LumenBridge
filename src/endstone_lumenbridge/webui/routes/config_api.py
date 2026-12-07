@@ -58,6 +58,8 @@ class ConfigApi(RouteMixin):
         self._send_json({"code": 200, "data": data})
 
     def api_config_post(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板配置写须走 config.set rpc
+            return
         plugin = self.plugin
         cm = plugin.config_manager
         body = self._read_body()
@@ -78,7 +80,7 @@ class ConfigApi(RouteMixin):
         try:
             cm.apply_patch(body)
         except Exception as exc:  # noqa: BLE001
-            self.api_error(400, "webui.msg.invalid_config", error=exc)
+            self.api_error(400, "webui.msg.invalid_config_detail", error=exc)
             return
 
         # 自动检测须访问 server 对象，调度到主线程
@@ -126,6 +128,8 @@ class ConfigApi(RouteMixin):
         self._send_json({"code": 200, "data": snapshot})
 
     def api_plugin_config_post(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板须走 subplugin.config.set rpc
+            return
         with self.webui._ext_lock:
             schema = self.webui.plugins_config_schema.get(m.group(1))
         if not schema:

@@ -1,6 +1,6 @@
 # 快速上手
 
-本文以最常见的 **NapCat 正向 WebSocket** 为例，三步完成从零到群服互通。官方机器人和 AstrBot 的快速路径见文末。
+本文以最常见的 **NapCat 正向 WebSocket** 为例，三步完成从零到群服互通。官方机器人的快速路径见文末。
 
 ## 第一步：部署协议端
 
@@ -40,7 +40,7 @@ Lagrange / LLOneBot 配置方式类似，保证有一个正向 WebSocket 端口�
 | 操作 | 方式 |
 |------|------|
 | 查看连接状态 | WebUI 总览页，或游戏内 `/lumen status` |
-| 绑定白名单 | 群内发送 `绑定白名单<XboxID>`，详见[白名单](../guide/whitelist.md) |
+| 绑定 | 群内发送 `绑定<XboxID>`，详见[白名单](../guide/whitelist.md) |
 | 查服 | 群内发送 `查服`（内置正则规则） |
 | 安装子插件 | WebUI 插件市场页，详见[插件市场](../guide/marketplace.md) |
 | 调整消息格式 | 连接配置卡片中的「群服互通」设置，详见[适配器配置](../guide/adapters.md#群服互通-sync-配置) |
@@ -54,13 +54,3 @@ Lagrange / LLOneBot 配置方式类似，保证有一个正向 WebSocket 端口�
 3. 填入管理员 openid 与主群 group_openid（不知道可在群里发送 `/get openid` 查询），启用并保存。
 
 未上线前可先用沙箱环境测试：把卡片中的 `sandbox` 打开，请求走 `sandbox.api.bot.qq.com`。更多细节见 [QQ 官方机器人开发专题](../development/qqofficial-dev.md)。
-
-## AstrBot 全平台快速路径
-
-把群服互通扩展到 Telegram / Discord / 微信 / 飞书等平台：
-
-1. 安装 AstrBot 插件端 `astrbot_plugin_lumenbridge`，重启 AstrBot。
-2. LumenBridge 连接配置页添加 `astrbot` 类型卡片，目标地址填 `ws://<AstrBot机器IP>:6200`，两端 Access Token 一致。
-3. 在 AstrBot 插件端的 `umo_list` 中添加要桥接的会话（群聊或私聊）。
-
-消息链路：`游戏 ⇄ LumenBridge ⇄ (OneBot v11 / WS) ⇄ astrbot_plugin_lumenbridge ⇄ AstrBot ⇄ 各平台`。平台用户自动分配虚拟 QQ 号并持久化，重启不漂移。详见[连接与适配器](../guide/adapters.md#astrbot-类型)。

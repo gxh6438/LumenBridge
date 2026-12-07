@@ -167,7 +167,7 @@ def escape_markdown_text(content: Any) -> str:
     """markdown 载体下转义文本的格式特殊字符，@ 标记除外。
 
     切到 markdown 载体后，普通文本里的 * # > _ < 等会被客户端解析成
-    格式（如「绑定白名单<你的游戏ID>」的尖括号会被当 HTML 标签吞掉）。
+    格式（如「绑定<你的游戏ID>」的尖括号会被当 HTML 标签吞掉）。
     先把 @ 标记（官方文本链）提取为占位符，再转义其余文本，最后回填。
     """
     text = str(content or "")
@@ -252,9 +252,12 @@ def extract_payload(message: Any) -> tuple[str, dict[str, Any] | None]:
         if stype == "text":
             parts.append(normalize_at_markers(str(data.get("text", ""))))
         elif stype == "at":
-            # at 段 → 官方文本链；"all"（@全体）官方不支持，丢弃
+            # at 段 → 官方文本链；"all"（@全体）用官方 <qqbot-at-everyone />
+            # （要求机器人是群管理员且每群每天 1 次，失败由通用错误文案兜底）
             at_id = str(data.get("qq") or "").strip()
-            if at_id and at_id != "all":
+            if at_id == "all":
+                parts.append("<qqbot-at-everyone />")
+            elif at_id:
                 parts.append(f'<qqbot-at-user id="{at_id}" />')
         elif stype == "keyboard" and media is None:
             tpl = str(data.get("id") or data.get("template") or "").strip()

@@ -273,6 +273,9 @@ class MessageSender:
                         )
                         file_info = ""
                 passive = self.ad.credentials.take_passive(str(target))
+                if passive is None and kind == "private":
+                    # 单聊无凭据时借道该用户最近的群消息 msg_id（官方 2026-11-17）
+                    passive = self.ad.credentials.take_passive_for_private(str(target))
                 body = _payload_body(content, file_info, keyboard)
                 if file_info:
                     body["media"] = {"file_info": file_info}

@@ -32,6 +32,8 @@ class ModulesApi(RouteMixin):
         self._send_json({"code": 200, "data": rules_snapshot})
 
     def api_rules_post(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板写规则须走 rpc 通道
+            return
         regex = self.plugin.regex_module
         body = self._read_body()
         if not isinstance(body, list):
@@ -122,6 +124,8 @@ class ModulesApi(RouteMixin):
         }})
 
     def api_whitelist_delete(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板解绑须走 whitelist.unbind rpc
+            return
         wl = getattr(self.plugin, "whitelist_module", None)
         domain = str(query.get("domain", "") or "qq")
         if domain not in ("qq", "official"):
@@ -158,6 +162,8 @@ class ModulesApi(RouteMixin):
         self._send_json({"code": 200, "data": chat_filter.snapshot()})
 
     def api_chat_filter_put(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板词库写须走 chat_filter.set rpc
+            return
         chat_filter = self._require_chat_filter()
         if chat_filter is None:
             return
@@ -169,6 +175,8 @@ class ModulesApi(RouteMixin):
         self._send_json({"code": 200, "msg": _t("webui.msg.chat_filter_saved")})
 
     def api_chat_filter_import(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板导入须走 chat_filter.import rpc
+            return
         chat_filter = self._require_chat_filter()
         if chat_filter is None:
             return
@@ -192,6 +200,8 @@ class ModulesApi(RouteMixin):
         })
 
     def api_chat_filter_import_text(self, m: re.Match, query: dict[str, str]) -> None:
+        if self.forbid_member_panel_scope():  # 成员面板导入须走 chat_filter.import rpc
+            return
         chat_filter = self._require_chat_filter()
         if chat_filter is None:
             return

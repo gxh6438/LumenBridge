@@ -119,6 +119,9 @@ def _gzip_static(path: Path, mtime_ns: int, size: int) -> bytes | None:
 # 上传大小上限 16MB，防内存 DoS
 _MAX_UPLOAD_BYTES = 16 * 1024 * 1024
 
+# 端口绑定失败自动 +1 重试上限（Phase 4b）：8300 被占则依次试 8301..8310
+_PORT_RETRY_MAX = 10
+
 # 进程级密钥挂在 sys 属性上：热重载复用，不落盘
 _PROCESS_SECRET_ATTR = "_lumenbridge_webui_secret"
 
@@ -171,7 +174,10 @@ def _fetch_url_bytes(
     except RuntimeError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise RuntimeError(_t("webui.msg.download_failed")) from exc
+        # {error} 占位须填充原始异常（DNS/SSL/超时等），否则只有笼统"下载失败"
+        raise RuntimeError(
+            _t("webui.msg.download_failed", error=f"{type(exc).__name__}: {exc}"[:160])
+        ) from exc
     if len(data) > max_bytes:
         raise RuntimeError(f"文件超过大小限制（{max_bytes} 字节）")
     return data
@@ -283,10 +289,29 @@ class WebUIServer:
         class Handler(_RequestHandler):
             webui = server
 
-        try:
-            self._httpd = ThreadingHTTPServer((self.host, self.port), Handler)
-        except OSError as e:
-            self.logger.error(_t("plugin.webui_port_failed", port=self.port, error=e))
+        # 端口占用自动 +1 重试（Phase 4b，上限 +10）：实际端口进日志与
+        # /lumen status；全部失败仅禁用 WebUI，不阻塞开服
+        last_error: OSError | None = None
+        for offset in range(_PORT_RETRY_MAX + 1):
+            candidate = self.port + offset
+            try:
+                self._httpd = ThreadingHTTPServer((self.host, candidate), Handler)
+                if offset:
+                    self.port = candidate
+                    self.logger.warning(
+                        _t("plugin.webui_port_retry_used",
+                           requested=self.port - offset, actual=candidate)
+                    )
+                break
+            except OSError as e:
+                last_error = e
+                if offset < _PORT_RETRY_MAX:
+                    self.logger.info(
+                        _t("plugin.webui_port_retry",
+                           port=candidate, next_port=candidate + 1)
+                    )
+        if self._httpd is None:
+            self.logger.error(_t("plugin.webui_port_failed", port=self.port, error=last_error))
             return
         self._httpd.daemon_threads = True
         self._install_sigpipe_ignore()

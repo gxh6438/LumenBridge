@@ -1,7 +1,7 @@
 """多适配器管理枢纽（AdapterHub）。
 
 支持同时运行多个 OneBot v11 端点：``websocket``（直连 NapCat / Lagrange /
-LLOneBot 等协议端）与 ``astrbot``（AstrBot 插件端）。Hub 按 connections.json
+LLOneBot 等协议端）。Hub 按 connections.json
 的启用卡片创建 / 停止 / 热重建适配器实例，并作为统一门面提供与单适配器
 完全兼容的 OneBot API：发送类调用按群号智能路由（未知群广播到全部）；
 查询类调用路由到主适配器（首个已连接实例）。
@@ -62,9 +62,30 @@ _PRIMARY_METHODS = frozenset(
     }
 )
 
+# OneBot v11 动作命名前缀：__getattr__ 只代理符合该命名的未知方法。
+# 防止编程错误（如误把管理器方法写到 hub 上）被静默广播成协议动作，
+# 适配器侧再打 "不支持的 OneBot 动作" 告警刷屏（admin_key_set 事故）
+_ONEBOT_ACTION_PREFIXES = (
+    "send_", "get_", "set_", "delete_", "handle_", "can_",
+    "upload_", "download_", "create_", "ocr_", "mark_", "group_",
+)
+
+
+def apply_server_prefix(message: Any, prefix: str) -> Any:
+    """给外发消息加前缀（实现移至 message.py，此处保留再导出兼容旧引用）。"""
+    from .message import apply_server_prefix as _apply
+
+    return _apply(message, prefix)
+
 
 class AdapterHub:
     """管理多个 OneBotAdapter 实例并提供兼容单适配器的 API 门面。"""
+
+    # 消息前置服名提供器（返回 "[本服名]\n" 或 ""）：由 plugin 装配；
+    # 类属性默认 None（不注入），成员枢纽的中继消息由主服按来源服名注入。
+    # 注意须为类属性：桩测常用 __new__ 绕过 __init__，实例属性缺失会触发
+    # __getattr__ 适配器委派而误报
+    server_prefix: Callable[[], str] | None = None
 
     def __init__(self, logger: Any, event_bus: Any, connections: ConnectionManager) -> None:
         self.logger = logger
@@ -74,6 +95,11 @@ class AdapterHub:
         self._lock = threading.RLock()
         # "无已启用适配器" 告警只提示一次（WebUI 保存会反复触发 sync）
         self._warned_no_adapters = False
+
+    def _apply_own_prefix(self, message: Any) -> Any:
+        provider = getattr(self, "server_prefix", None)
+        prefix = provider() if callable(provider) else ""
+        return apply_server_prefix(message, prefix)
 
     def _create(self, cfg: dict[str, Any]) -> OneBotAdapter | QQOfficialAdapter:
         adapter_type = str(cfg.get("type", "websocket") or "websocket")
@@ -102,13 +128,14 @@ class AdapterHub:
                 # 后台静默日志：默认开启（存量卡片缺键时同样按开启处理）
                 suppress_connection_log=bool(cfg.get("suppress_connection_log", True)),
             )
+            adapter.server_prefix = self.server_prefix
             adapter.config_snapshot = cfg
             return adapter
         adapter = OneBotAdapter(
             self.logger,
             self.bus,
             ws_type=int(cfg.get("ws_type", 0) or 0),
-            target=str(cfg.get("target", "") or "ws://127.0.0.1:3001"),
+            target=str(cfg.get("target", "") or ""),
             listen_host=str(cfg.get("listen_host", "0.0.0.0") or "0.0.0.0"),
             listen_port=int(cfg.get("listen_port", 3002) or 3002),
             access_token=str(cfg.get("access_token", "") or ""),
@@ -118,6 +145,7 @@ class AdapterHub:
             adapter_type=adapter_type,
             groups=ConnectionManager.parse_groups(cfg.get("main_group")),
         )
+        adapter.server_prefix = self.server_prefix
         adapter.config_snapshot = cfg
         return adapter
 
@@ -182,6 +210,22 @@ class AdapterHub:
         self.stop_all()
         self.sync_from_manager()
 
+    def start_all(self) -> None:
+        """启动所有现存的适配器实例（幂等；供测试/外部显式拉起）。"""
+        for adapter in self.all():
+            try:
+                adapter.start()
+            except Exception as e:  # noqa: BLE001
+                self.logger.error(_t("hub.start_failed", name=getattr(adapter, "adapter_id", ""), error=e))
+
+    def start(self) -> None:
+        """兼容旧入口：等同于 start_all（曾被 __getattr__ 透传到各适配器）。"""
+        self.start_all()
+
+    def stop(self) -> None:
+        """兼容旧入口：等同于 stop_all。"""
+        self.stop_all()
+
     def get(self, adapter_id: str) -> OneBotAdapter | None:
         with self._lock:
             return self._adapters.get(str(adapter_id))
@@ -220,9 +264,12 @@ class AdapterHub:
         """供 WebUI / 命令展示的运行状态列表。"""
         result: list[dict[str, Any]] = []
         for cfg in self.connections.adapters_view():
+            cfg_type = str(cfg.get("type") or "websocket")
+            # 集群卡片不产生 bot 连接，运行状态走 /api/cluster/state
+            if cfg_type == "cluster":
+                continue
             adapter = self.get(str(cfg.get("id")))
             ws_type = int(cfg.get("ws_type", 0) or 0)
-            cfg_type = str(cfg.get("type") or "websocket")
             if cfg_type == "qqofficial":
                 endpoint = (
                     f"AppID {cfg.get('app_id', '')}"
@@ -333,18 +380,22 @@ class AdapterHub:
             return
         adapter.call_action(action, params, callback, timeout)
 
-    def send_group_msg(self, group_id: Any, message: Any) -> None:
+    def send_group_msg(self, group_id: Any, message: Any, *, no_prefix: bool = False) -> None:
+        """发群消息：前缀由适配器层统一注入（chat.prefix_server_name 开关）。
+
+        no_prefix=True 供集群中继路径使用——来源服名已由调用方注入，避免双重前缀。
+        """
         for adapter in self._route_by_group(group_id):
-            adapter.send_group_msg(group_id, message)
+            adapter.send_group_msg(group_id, message, no_prefix=no_prefix)
 
-    def send_private_msg(self, user_id: Any, message: Any) -> None:
+    def send_private_msg(self, user_id: Any, message: Any, *, no_prefix: bool = False) -> None:
         for adapter in self._route_private(user_id):
-            adapter.send_private_msg(user_id, message)
+            adapter.send_private_msg(user_id, message, no_prefix=no_prefix)
 
-    def broadcast_group(self, group_id: Any, message: Any) -> None:
+    def broadcast_group(self, group_id: Any, message: Any, *, no_prefix: bool = False) -> None:
         """按域广播群消息（与 send_group_msg 路由一致，保留旧入口）。"""
         for adapter in self._route_by_group(group_id):
-            adapter.send_group_msg(group_id, message)
+            adapter.send_group_msg(group_id, message, no_prefix=no_prefix)
 
     @staticmethod
     def _fail_callback(args: tuple, kwargs: dict) -> None:
@@ -364,8 +415,12 @@ class AdapterHub:
         - 群定向方法：按群路由；
         - 查询类方法：主适配器；
         - 其余发送 / 设置类方法：广播全部已连接实例。
+
+        只代理符合 OneBot 动作命名（_ONEBOT_ACTION_PREFIXES）的方法：
+        其余未知属性直接 AttributeError，让编程错误在调用点暴露，
+        而不是被广播成协议动作后以 "不支持的 OneBot 动作" 告警刷屏。
         """
-        if name.startswith("_"):
+        if name.startswith("_") or not name.startswith(_ONEBOT_ACTION_PREFIXES):
             raise AttributeError(name)
 
         def _delegate(*args: Any, **kwargs: Any) -> Any:

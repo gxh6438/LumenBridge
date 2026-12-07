@@ -1,5 +1,220 @@
 # 更新日志
 
+## [1.1.0] - 2026-12-08
+
+公开发布版本号重排：本版本一次性包含自 1.0.15 以来的全部内部迭代（1.0.16 / 1.1.0 / 1.2.0 / 1.3.0 / 1.3.1 / 1.3.2，详见下方对应段落）。核心主题：**多服集群 v2**、**WebUI 分服双面板**、**子插件生态**与 **QQ 官方域 QQ 号绑定**，外加双服实测驱动的成批稳定性修复。standalone（单服）默认行为与 1.0.15 完全一致，零迁移。
+
+### 新增
+
+- **多服集群 v2**：`cluster.role: gateway | member | standalone` 静态角色模型——网关单点持有全部 QQ 连接、成员服零 QQ 凭据接入；集群内部总线（hello/welcome 能力位协商、心跳含 CPU/内存指标、事件扇出判重、断线按 seq 补发 at-least-once、下行有序队列）；跨服聊天与命令路由（「绑定 / 解绑 / 执行」按 `[服名|all]` 选择器路由，管理员单点鉴权）；集群 token 只落盘 sha256、握手防爆破（失败锁定可配）
+- **WebUI 分服双面板**：登录后先选服再进面板——主服卡 / 成员卡网格，选成员服进入分服代理面板（总览指标 / 核心配置 / 正则 / 白名单 / 子插件 / 包管理 / 日志全直管目标服）；**NodeScope 资源归属三层防线**（前端 NODE_SCOPE 守卫 + 后端 `X-Lumen-Panel` 作用域断言 + RPC kind 白名单 30 类），未登记资源默认禁用、绝不静默写主服；统一全局应用通道（写操作确认后并行下发在线成员 + 集群审计 audit.jsonl）
+- **NodeScope 远程直管**：子插件热重载 / 声明依赖安装 / 文件在线编辑 / 聊天屏蔽词库 / 白名单解绑 / 集群设置（`sync`、群路由 `routing.by_server` 服名→群列表）直达目标成员
+- **市场安装分发到成员**：主服市场安装成功后按成员多选分发（同 URL 各自下载 + sha256 校验）
+- **QQ 号绑定（官方域）**：头像感知哈希验证（Pillow，阈值可配）+ 管理员代绑/代解绑 + 同 openid 频控；官方被动回复额度对齐 2026-11 新规（群 59min/50 次、单聊借道群凭据、@全体成员、被动额度可配）
+- **「绑定白名单」改名「绑定」**：默认关键词 `绑定` / `解绑`（旧关键词继续可用）；三语文案、WebUI 预设与文档同步
+- 配置表单元数据驱动（`widget(select)` / `visible_when`，新增下拉字段前端零改动）；WebUI 端口占用自动 +1 重试（上限 +10）；集群配置连接卡片化、保存即热重载（角色切换免重启）
+- **可靠外发队列**（成员开关服播报）：未连接暂存、连接后按序冲刷、停服前限时落盘——附服开服/关服通知不再丢失
+
+### 修复（双服实测驱动，节选）
+
+- 中文服名导致成员面板 HTTP 请求头非法 → 面板全部请求失败；集群 UI 时隐时现与成员作用域静默回落主服（NodeScope 被绕过）
+- 管理员判定恒 False（`hub.admin_key_set` 方法错位被 `__getattr__` 静默吞掉）；服务器名前缀注入统一下沉适配器发送层（`no_prefix` 契约防双前缀）
+- 成员出站游戏事件按主服 sync 渲染（本服配置无效）；成员在途 rpc 额度泄漏、网关下行队列无上限、`start()` 僵尸态、明文 token 误配无提示、握手防爆破计数覆盖不全、rpc 失败原因细分（三语本地化）
+- 绑定/解绑/执行等多服命令回执改为**逐服单独发送**（不再聚合为单条多行消息），与其它群消息形态一致
+- 成员正则 `replyText` 契约缺失全挂、无限重连刷屏（30 次上限）、成员角色残留真实 QQ 连接引发重连风暴等长尾修复见各内部版本段落
+
+### 变更
+
+- 内置 websockets 升级 17.1 → 17.4（vendored 零本地改动，drop-in 替换）
+- 移除 AstrBot 适配器与 v1 多服配置（集群 v2 取代；存量废弃键加载时自动剥除，不报错不重置）
+- 测试基线 470 → **866 passed + 8 subtests**，CI 矩阵 Python 3.11 / 3.14
+
+## [1.3.2] - 2026-12-07
+
+本轮为**成员开关服播报可靠送达 + 回执逐服单独发送 + 内置 websockets 升级**：修复双服实测暴露的「附服开服/关服 QQ 群无通知」与「绑定/解绑回执合并成一条」两个体验问题。standalone 单服行为零变化。
+
+### 修复
+
+- **附服开关服播报丢失（严重）**：成员的「开服/关服」通知经 `submit_outbound` 直发——开服时 `member.start()` 的异步握手尚未完成（`_connected=False` 直接丢弃）、关服时 `on_disable` 里 `stop()` 紧随其后（在途发送任务被 cancel），两条通知几乎必然丢失，群内表现为附服开关服无任何转发。新增**可靠外发队列**（`ClusterMember`，上限 64 丢最旧并告警）：`submit_outbound(reliable=True)` 未连接时入队暂存、连接建立后按序冲刷、`stop()` 前限时（2s）冲刷落盘再断开；未连接停服时丢弃并告警。仅 `server_start_to_group` / `server_stop_to_group` 走可靠通道（状态通知丢了就永远没了），聊天/进退服等实时事件保持直发语义（防断线期间积压、重连后向群里倾倒陈旧消息）。主服侧渲染不变：来源服名前缀仍由 `handle_cluster_game_event` 按 `prefix_server_name` 注入（`[附服名] 已启动`）
+- **绑定/解绑/执行等命令回执合并发送**：`ClusterCommandRouter` 此前等待全部成员回执（8s 上限）后聚合为**单条**多行消息（`[服A] xx\n[服B] xx`）发群。改为**逐服单独回复**：每条回执到达即以独立消息发出（`[服名] 内容`，与单服及其它群消息形态一致），不再等待合并；成员不回执的到点后逐服单独补发超时回执；长文本截断只影响自己的那条（不再把后续目标挤出截断窗口）。每条回执仍跳过适配器层前缀注入（段内自带来源服名，防 `[本服] [来源服]` 双前缀）
+
+### 变更
+
+- **内置 websockets 升级 17.1 → 17.4**（上游 2026-10-30 发布）：整包替换 `lib/websockets`（vendored 副本与上游零本地改动，纯 drop-in）；`additional_headers` / `process_request` 等适配器所依赖接口全部保留，vendor 兼容检查（>= 14）不变
+- 测试基线新增 5 个用例（可靠外发四件套 + 逐服单独回执改造），全套 **866 passed + 8 subtests**；相关桩（`_MemberStub.submit_outbound` 等）补 `reliable` 参数适配
+
+## [1.3.1] - 2026-12-07
+
+本轮为**多服集群稳定性与成员面板可用性**修复：全部来自双服实测暴露的问题，核心是「中文服名让成员面板请求头非法」引发的连锁故障，以及集群状态轮询过于脆弱导致的 UI 闪断与作用域静默回落。standalone 单服行为零变化。
+
+### 修复
+
+- **成员面板请求头非法（严重，中文服名必现）**：`api()` 把成员名裸拼进 `X-Lumen-Panel: member:<名字>`，而 HTTP 头只允许 ISO-8859-1 → 浏览器 `fetch` 直接抛 `String contains non ISO-8859-1 code point`，成员面板**全部请求失败**（配置加载失败 / 日志首次空白 / 状态轮询失败）。前端改为 `encodeURIComponent`，后端 `panel_scope_member` 用 `unquote` 还原
+- **集群 UI 时隐时现 + 成员作用域静默回落主服（严重）**：`pollClusterState` 任何失败都把 `CLUSTER_STATE` 置 null → 角色变 standalone，「服务器管理」卡片 / 选服页 / 切换胶囊整块消失，下一次轮询成功又出现；且 `clusterPanelMember()` 随之变空 → 请求头退化为 `local` → **后续写操作悄悄落到主服**（绕过 NodeScope 防线）。改为：载荷校验（`data.role` 必须是字符串，非 JSON 错误页不再被采信为 standalone）+ 瞬时失败保留上一份快照只标脏（`CLUSTER_STATE_STALE`），仅 404/403 才真降级；成员掉线回落主服只在快照新鲜时判定并给出提示
+- **成员出站游戏事件按主服 sync 渲染（严重）**：成员的「群服互通」服务器级配置对出站完全无效——成员关掉进服/死亡/聊天通知，主服仍照播报。成员出站改为先按**本服**开关判定并随包上报本服 sync 快照，主服按**来源服**配置渲染（老成员不上报时回退主服配置，向后兼容）
+- **成员正则 replyText 全挂（`no_prefix` 契约缺失）**：`ClusterRelayAdapter.send_group_msg/send_private_msg/send_pack` 不接受 `no_prefix`，而 hub 门面总是转发该关键字 → 成员角色上任何 hub 直发路径抛 `TypeError`（查服只有主服回应）。补齐签名并加回归测试
+- **聚合回执双前缀**：router 聚合回执手动拼 `[服名]` 后又经适配器层注入本服前缀 → `[本服] [来源服] ...`。聚合回执改走 `no_prefix=True`，并改为**逐服一行**（不再挤成 `" / "` 单行）
+- **多行消息前缀挤压首行**：`apply_server_prefix` 对多行正文（查服列表 / 聚合回执）改为前缀独占一行
+- **成员在途 rpc 额度泄漏**：`ClusterQueryCoordinator.on_rpc_result` 在聚合已超时终结（`_rpc_map` 被 pop）时早退，跳过 `gateway.rpc_done` → 4 次后该成员永久收不到 rpc 直至重连。改为无条件释放（`rpc_done` 按 rid discard，幂等）
+- **网关下行队列无上限**：TCP 零窗口的慢成员让 `_MemberConn.outbox` 只涨不消 → 网关内存无界增长。新增水位（容纳一次完整重连补发突发），超限判定连接失活并断开，成员重连后按 `last_seq` 补发
+- **网关 start() 超时留下半启动僵尸态**：超时后服务线程继续运行，成员能握手但 `_submit` 因 `_running=False` 全部静默失败。超时即请求服务线程自毁
+- **明文 token 误配无提示**：网关侧手改配置填了明文密钥时，成员永远 `token mismatch`。启动前用 `is_valid_stored_hash` 校验并明确报错
+- **集群 token 明文弹窗不显示**：弹窗缺 `.show` 类（`.modal-mask` 默认 `display:none`），而明文密钥仅此一次展示 → 用户根本拿不到 token
+- **rpc 失败原因细分**：`offline_or_busy` 拆为 `offline` / `inflight_full` / `no_capability` / `no_gateway` / `busy`（三语本地化，老成员未声明能力位不再表现为"明明在线却一直失败"）；批量 rpc 的 `servers` 去重（此前重复服名会让 results 键碰撞、同一成员在途额度翻倍）
+- **握手防爆破计数覆盖不全**：非法 JSON 报文此前与握手超时共用静默 return 分支，可被无限次试探；现单独计入失败（超时仍不计，避免正常成员自锁）
+- 其他：成员心跳协程未捕发送异常（`Task exception was never retrieved`）；成员面板文件无法清空（与本地口径不一致）；成员面板「全部热重载」/「正则保存」缺「应用到其余成员」；子插件 toggle 失败回执无原因；切换胶囊状态点恒绿；删除契约错误的死代码 `rpcPayloadOf`
+
+### 新增
+
+- **市场安装分发到成员**：主服市场安装成功后弹出**成员多选**（单服退化为确认框），所选成员各自按同一 `download_url` 下载并校验 `sha256`（不重传字节，绕开 rpc 256KB 载荷上限）；成员侧 URL 安装白名单自动放行已配置的市场站点主机
+
+### 变更
+
+- **重连日志降噪**：协议端（NapCat / go-cqhttp）未启动是常态，正向连接前 3 次逐次记录，之后每 10 次汇总一条；首次失败与最终放弃（30 次上限）仍完整可见
+- 测试基线 817 → **841 passed + 8 subtests**；新增 `tests/cluster/test_v14_audit_fixes.py`（14 例：relay 契约 / 成员 sync 归属 / 在途额度泄漏 / 网关水位与 token 校验）与 `tests/cluster/test_v15_panel_scope_header.py`（10 例：中文服名编解码 / 轮询载荷校验 / 掉线回落守卫 / 三语键）
+
+## [1.3.0] - 2026-11-30
+
+本轮为**节点作用域建模（NodeScope）**：落实 HANDOVER-1.2.0 §7 计划——为「成员面板」上的每一项操作明确资源归属（node-local 自动代理到目标成员 / gateway-global 一律禁用并提示），补齐 1.2.0 遗留的全部长尾混合态入口（子插件热重载、依赖安装、聊天屏蔽、文件编辑、框架更新、市场、连接写、白名单解绑），并建立三层防线防止回归。standalone 单服行为零变化。
+
+### 新增
+
+- **NodeScope 资源归属表（唯一事实源）**：前端 `cluster_pages.js` 新增 `NODE_SCOPE` 表 + `nodeScopeGuard()` 守卫——node-local 资源（配置 / 正则 / 白名单 / 子插件 / 依赖 / 文件 / pip / 聊天屏蔽 / 日志 / 节点信息）在成员代理面板下自动转 `clusterRpc`；gateway-global 资源（连接增删改 / 市场任务 / 框架更新 / 服务器重载 / token / 自定义页面）在成员面板下一律禁用并提示；**未登记资源默认禁用**，绝不静默写主服
+- **后端 X-Lumen-Panel 作用域断言（归属守卫第二层）**：前端 `api()` 统一携带 `X-Lumen-Panel: member:<名字> | local` 请求头；gateway 全部本地写路由（连接增删改/重载/揭示/绑key、QQ 官方扫码、token 重生成、市场安装/检查/全量更新/依赖任务、子插件本地写、框架更新 staging/apply/reload、服务器与全服重载、配置/正则/词库/白名单/pip/子插件配置本地写）执行前断言作用域——成员面板作用域下一律 403 `nodescope_global_forbidden`（旧客户端不带该头视为本地面板，行为不变）
+- **子插件热重载（RPC kind `subplugin.reload`）**：成员面板「重载」「全部重载」及安装后重载提示弹窗直达目标成员（单个 / 全部同口径），不再误打主服 `/reload`
+- **子插件声明依赖安装（RPC kind `subplugin.deps.install`）**：成员面板依赖弹窗「自动安装」→ 安装 manifest 声明依赖到目标成员 + 热重载（无实时进度窗，完成后以列表为准）
+- **依赖补全方式探测（RPC kind `subplugin.deps.sources`）**：成员面板依赖弹窗的数据源改由目标成员探测；市场方式卡在成员面板下不渲染（市场任务无 rpc 通道），链接 / 上传方式全量可用
+- **Endstone 依赖落盘（RPC kind `subplugin.deps.endstone`）**：链接直下或 zip/whl 字节流（≤180KB，sha256 可选校验）落盘到目标成员 `plugins/`；落盘后不触发成员服务器重载（gateway-global，提示到成员本机或主服操作）
+- **子插件文件浏览与在线编辑（RPC kinds `subplugin.files` / `file.get` / `file.set`）**：成员面板文件浏览器完整可用（编辑后缀白名单、路径防穿越、内容 ≤180KB、JSON 语法校验与本地同口径）
+- **聊天屏蔽词库远程直管（RPC kinds `chat_filter.get` / `set` / `import`，新能力位 `CAP_CHAT_FILTER`）**：成员面板词库读写、增删词条、导入本机内置词库、导入 txt 文本（≤180KB 经 rpc 中继）全部直达目标成员
+- **成员白名单远程解绑（RPC kind `whitelist.unbind`）**：成员面板白名单行由只读占位升级为「解绑」按钮（同步事务在成员本机执行，域名 qq/official 白名单校验）
+- **市场/更新域成员面板兜底守卫**：市场页直达路由、市场检查更新、子插件市场更新、依赖市场更新、更新中心全量更新、框架更新检查/暂存/应用/热重载在成员面板下全部拦截或显示禁用提示（`nodescope_framework_hint`）；手动更新（URL / zip）仍可用
+- **成员面板自定义页面清空**：自定义页来自子插件本机注册且其 API 无法代理，成员面板下不再加载主服页面（防「看着是成员、实际操作主服」错位）
+
+### 变更
+
+- 成员面板连接页写操作（保存 / 删除 / 启停 / 新建 / token 重生成）补齐前端守卫（此前按钮已隐藏但函数无防线）
+- `cluster_api._KIND_CAPS` 白名单扩至 30 个 kind 并标注为 NodeScope 后端唯一事实源（global 资源绝不进表）；新写 kind 全部纳入 `_WRITE_KINDS` 审计；`_normalize_rpc_args` 对新 kind 逐项归一化（防伪造载荷）
+- `member_rpc` 分派表拆分：新增 kinds 移入 `cluster/member_rpc_v13.py`（`MemberRpcExtension` 组合委托，遵循单文件 ≤500 行约束）
+- 测试基线 792 → **817 passed + 8 subtests**；新增 `tests/cluster/test_v13_node_scope.py`（25 例）：新 kind 回执契约（含路径穿越/大小上限/互斥参数拒绝）、三件套一致性、X-Lumen-Panel 守卫、前端 34 处锚点断言（防混合态回潮）
+
+## [1.2.0] - 2026-11-30
+
+本轮为**多服集群治理与双面板协调**修复：定位并修复 1.1.0 中"成员面板读远程、写本地"的架构错位，以及一个被测试桩长期掩盖的管理员判定缺陷。standalone 单服行为零变化。
+
+### 修复
+
+- **管理员判定恒为 False（严重）**：`admin_key_set()` 属于 `ConnectionManager`，却有三处写成 `hub.admin_key_set()`（`plugin._fanout_cluster_event`、`admin_command._is_admin_sender`、`whitelist._is_admin`）。`AdapterHub` 无此方法，落入 `__getattr__` 广播分支 → QQ 官方适配器打印 `不支持的 OneBot 动作: admin_key_set`、OneBot 适配器抛 `AttributeError` 被吞 → **主服 `/执行` 回"权限不足"、成员侧所有管理员规则失效**。三处改为 `connections.admin_key_set()`；`AdapterHub.__getattr__` 增加 OneBot 动作前缀白名单，非协议属性直接 `AttributeError`，从根上杜绝此类错误被静默伪装成协议告警
+- **子插件消息没有服务器名前缀**：`dispatcher.reply()` 直连适配器、绕过 hub 前缀注入（正则走 hub 有前缀、子插件走 `reply()` 是原文）。前缀下沉到**适配器发送层**（`OneBotAdapter` / `QQOfficialAdapter.send_group_msg|send_private_msg`），hub 门面、dispatcher、子插件 `QClient`、集群中继共用唯一注入口；`no_prefix` 仅集群中继使用，防双重前缀
+- **成员对 QQ 指令完全无响应**：成员不连 QQ，`group_allowed()` 却按成员本地适配器群列表判定 → 主服允许的群在成员侧全被误拒。扇出事件新增 `_lumen_group_allowed`（主服判定结果随包下发），成员直接采信
+- **成员面板日志空白**：`pollMemberLogs` 首轮只建基线不回放历史。改为首轮回放缓冲尾部并渲染，空缓冲给出"暂无日志"占位
+- **关闭 OneBot 后仍反复重连（双服同时报错）**：member 角色在 `reload_onebot_connection` 中会按本地 connections.json 真去连 QQ；且角色切换待 reload 窗口内残留真实枢纽。现在 **member 角色一律不建本地 QQ 连接**（残留实例立即 `stop_all` 并告警），角色切换后不会再出现成员侧重连风暴
+- **无限重连刷屏**：正向 OneBot 与 QQ 官方连接新增 `MAX_RECONNECT_ATTEMPTS = 30` 上限，达到后停止重试并输出显式错误日志（含目标 / AppID），重载连接或改配置后重新计数
+- **多服消息格式优化**：`chat.prefix_server_name` 前缀由 `[服名]\n`（换行）改为 `[服名] `（同一行、空格分隔），玩家发言/事件通知不再换行；开服/关服通知模板里的通用 `[服务器]` 标签在多服下由具体服名替代（只显示一个括号，如 `[生存服] 已启动`）。同时修复游戏事件广播前缀被适配器层二次注入的双前缀隐患（`chat_sync._broadcast_local` / `_broadcast_without_groups` 统一以 `no_prefix=True` 发送，前缀只在 chat_sync 按来源服注入一次）
+- **成员模式只读横幅**：该提示与实际可写的本地面板自相矛盾，已整体移除（HTML / CSS / i18n / `/api/cluster/state.readonly` 一并清理）
+
+### 新增
+
+- **成员面板「集群设置」远程视图**：选中成员后连接页不再显示主服本地连接配置，改为该成员的集群卡片（`sync` / 跨服聊天 / 降级提示可改，身份字段只读）+ QQ 适配器状态摘要（无凭据）。数据面新增 RPC kinds `node.info.get`（token 脱敏）与 `node.cluster.update`（**窄白名单写**：`sync` / `cross_server_chat` / `degrade_notify`；`role/token/listen/gateway_url/server_name` 一律拒改），能力位 `CAP_NODE`
+- **群服互通上移为服务器级配置**：`sync` 从 OneBot / QQ 官方适配器卡片迁入**多服集群卡片**（各服独立），旧数据启动时自动一次性迁移（幂等，已编辑则不覆盖）；适配器弹窗移除 sync 区块并提示迁移去向
+- **QQ 群路由**：集群卡片新增 `routing.by_server`（服名 → 群列表）与 `default_groups`，广播类消息按来源服路由到指定群（OneBot 群号 / 官方 openid，支持多群）；未配置 = 维持"发往全部群"旧行为，会话类回复仍回原群
+- **子插件集群安装**：新增 RPC kind `subplugin.install`（URL 直装或 zip 字节流，sha256 可选校验，≤180KB 经集群通道）；主服安装成功后询问"应用到其余在线成员"，成员面板上传/URL 安装自动中继到目标服并显式提示目标节点
+- **成员面板连接页 gating**：member 角色只显示多服集群卡片，隐藏 QQ 适配器卡片与"添加适配器"入口
+
+### 变更
+
+- 集群卡片新增 `sync` / `routing` 字段与形状校验（`by_server` 服名非空、每组 ≤100 个群）
+- 测试基线 767 → **785 passed + 8 subtests**；新增 `tests/cluster/test_v12_cluster_governance.py`（17 例）覆盖管理员判定、群白名单透传、节点级 RPC 白名单/脱敏、群路由、sync 迁移、member 角色不建连；并把既有测试中的 `hub.admin_key_set` 桩替换为真实对象契约
+
+## [未发布] - 2026-11-30
+
+1.1.0 发布后的体验与配置架构完善（standalone 默认行为零变化）。
+
+### 新增
+
+- **集群配置连接卡片化**：`cluster.*` 段与顶层 `server_name` 整体迁入「连接配置」的**多服集群卡片**（与 OneBot / QQ 官方机器人同级），**保存即热重载**——修复 gateway ↔ standalone ↔ member 角色切换保存后旧组件仍在运行的缺陷（机制合一，无需重启）；卡片带 `enabled` 总开关，关闭等效单服
+- **消息前置服务器名**（`chat.prefix_server_name`，默认开）：网关本服消息注入本服名前缀、成员中继消息注入来源服名（格式 `[服名]`），多服查服等每条回执可辨识来源；standalone 零影响
+- **配置表单元数据驱动**：后端下发 `widget(select)` 与 `visible_when` 控件元数据，前端表单去硬编码特判（语言 / 转发模式 / QQ 绑定模式三组下拉一并迁入；manual 模式字段条件显示）；新增多选项字段仅需后端登记、前端零改动
+- **集群服务器选择页**（gateway）：登录后先选服再进面板——独立整页（主服卡 / 成员卡网格，实时指标），选成员服进入**分服代理面板**：总览（心跳快照 + 资源仪表）、核心配置、正则、白名单（只读）、子插件（启停 / 卸载 / 配置编辑）、包管理、日志（轮询流）全部直管目标服；顶部常驻「当前管理：<服名>」胶囊防误操作，目标掉线自动回落主服面板
+- **统一全局应用通道**（gateway）：子插件启停 / 卸载 / 子插件配置保存 / pip 安装 / 卸载 / 核心配置 / 正则保存后，存在在线成员时弹确认「同时应用到 N 台成员」→ 并行 rpc 下发 → 聚合回执 toast；写操作记入集群审计；单服环境零打扰
+- **写类 RPC kinds 五件套**（集群批量通道补齐）：`subplugin.config.set` / `subplugin.toggle` / `subplugin.uninstall` / `pip.install` / `pip.uninstall`——成员侧全部后台线程执行回执；pip 参数复用 `PipManager._is_valid_package_arg` 防选项注入 / VCS URL 投毒，网关侧归一化非法直接 400
+- **子插件配置远端读取**：新增 RPC kind `subplugin.config.get`（schema 深拷贝快照，能力位复用 `CAP_SUBPLUGIN`）——成员面板可直接打开并编辑目标服的子插件配置表单（文件类配置项标记为需本机操作）；`subplugin.list` 回执新增 `has_config` 字段
+
+### 变更
+
+- **WebUI 分服双面板重构（v2）**：删除 1.1.0 融合期集群聚合 UI，改为「选服页 → 单服面板」模型——总览「集群成员」板块改为**服务器管理切换卡**（当前面板 + 全服一览，点击跳选服页）；正则页回归纯本服编辑（集群场景进成员面板直管或用全局应用通道）；成员面板写操作禁改键双层防线不变
+- **token 重生成入口迁移**：由「附属服务器」接入卡迁至连接页的多服集群卡片（gateway 角色显示）
+- 移除 `whitelist.server_names` 静态已知服名列表（集群 v2 真值即在线成员表；存量配置加载时自动剥除）
+- 测试基线 745 → **767 passed + 8 subtests**；修复 `test_submit_cluster_query_timeout` 固有竞态 flaky（真 WS 下网关快速回复与超时计时器赛跑，改静默桩直测 Timer 分支）
+
+### 移除
+
+- `config.json` 的 `cluster` 段与顶层 `server_name`（迁入连接卡片；存量配置加载时自动剥除，不报错不重置）
+- **融合期集群聚合端点与部件**（WebUI v2 分服双面板取代）：`/api/cluster/rules-global` 与 `/api/cluster/auto-sync` 端点、RPC kinds `rules.global.save` / `subplugin.install_sync`、全局规则 `rules_global.json` 兜底链、子插件集群自动分发、跨服包清单、跨服日志合并流、集群成员表 / 断开按钮 / 附属服务器卡 / 顶部服务器选择器条 / 正则三模式 / 配置批量套用按钮（对应 clusterui 三语死键 65 个同步清理）
+
+## [1.1.0] - 2026-11-29
+
+本版本为**多服集群重构**：多台 Minecraft 基岩版服务器互通同一个 QQ 群，网关持有全部 bot 连接、成员服零 QQ 凭据接入，WebUI 升级为统一集群管理台。standalone（单服）默认行为与 1.0.16 完全一致，零迁移零配置变化。
+
+### 新增
+
+- **多服集群（v2）**：网关/成员静态角色模型（拒绝自动选主）。`cluster.role: gateway` 持有全部 bot 连接并对内监听 `cluster.listen`（默认 `127.0.0.1:8790`）；`cluster.role: member` 不配置任何 QQ 凭据、仅连 `cluster.gateway_url`；`standalone`（默认）行为与旧版完全一致。成员侧连接成功后转只读横幅（`cluster.member_webui: false` 可彻底关闭面板，真离线后自动恢复便于排查）；断连超 `member_timeout`（默认 30s）游戏内播报降级提示（`cluster.degrade_notify`，默认开），重连成功播恢复提示
+- **集群内部总线协议**：hello/welcome 握手（能力位协商）、心跳（含 CPU/内存指标）、事件扇出、外发判重；**事件补发（at-least-once）**——网关为扇出事件维护有界环形缓冲（`cluster.replay_buffer_size` 默认 512 / TTL 60s），成员短断线重连后按 seq 补发窗口内丢失的事件，`cluster.replay: false` 退回至多一次；回执/消息长度防护（约 3500 字符截断）；网关下行**每连接有序发送队列**（welcome 必为首条，补发与实时事件全序）
+- **命令路由与跨服聊天**：群内「绑定 [服名|all] 玩家名」按服路由执行（回执带 `[服名]` 前缀聚合）；管理员**单点鉴权**（网关判定一次，成员 `trust_admin` 不复检）+ **成员不执行白名单命令**（防"扇出事件本地执行"+"command 通道路由"双重执行）；`cluster.cross_server_chat`（默认开）打通服 ↔ 服游戏内聊天
+- **QQ 绑定集群化**：验证收口网关（verify_request/verify_result，8s 守护，同成员在途 1）；`official_qq_bind_mode: avatar|manual`（manual = 管理员确认关键词 + 300s 窗口 + `_lumen_admin` 远程管理员）；绑定留痕 `verified_at`/`verify_distance`/`confirmed_by`/`confirmed_at`；`qq_bind_rate_limit` 默认 0 → **3**（同一 openid 10 分钟内验证次数上限）
+- **子插件集群 API**：query / rpc 四向通道（rid 关联 + 10s 超时守护 + 256KB 载荷上限 + 每成员在途 ≤4 + 能力位灰态过滤）；`ctx.cluster`（成员表/在线状态/跨服查询）；事件 `message.server.chat`（带 `from_server`）；`get_xbox_by_qq_number` 跨服聚合
+- **WebUI 集群管理台**：网关面板接入全部集群能力——总览集群成员表（版本/在线/CPU/内存/心跳延迟/能力位/断开）、每页服务器选择器（localStorage 记忆）、核心配置批量套用到成员（禁改键 `cluster/webui/connections/server_name/language/admin_keys` 双层防线）、正则三模式（本服/全局/多服批量）、白名单聚合表（带服名列）、子插件集群自动分发（auto_sync 登记/推送/新成员补装）、pip 跨服包清单、跨服日志合并流（`[服名]` 前缀，本服 SSE 不动）、集群操作审计（audit.jsonl 纯追加 5MB 轮转，谁在何时对哪个成员做了什么变更，rid 关联）
+- **全局规则兜底链**：网关主存 `rules_global.json`，保存即热推全部在线成员（新成员上线自动补发）；冲突语义冻结——本地规则先执行、`block` 短路优先、global 规则追加执行；成员视图只读
+- **WebUI 端口绑定失败自动 +1 重试**（上限 +10，实际端口进日志与 `/lumen status`；全部失败仅禁用 WebUI 不阻塞开服）
+- **集群 token 安全**：网关侧只落盘 sha256，明文仅在生成接口的响应中一次性展示（不写日志不落盘）；重生成使旧 token 立即失效；握手防爆破（同 IP 连续 5 次失败锁定 10 分钟，`cluster.auth_max_failures`/`auth_lock_seconds` 可配）
+- **文档**：新增《多服集群》指南（docs/guide/cluster.md：角色模型、双机部署 quickstart、token 安全与轮换、全局规则与 auto_sync、SPOF 故障语义）；`scripts/cluster_smoke.py` 双进程全流程冒烟
+
+### 变更
+
+- **多服架构 v1 → v2**：1.0.16 的"多实例独立 AppID 互通同一群"模式由集群 v2 取代——网关单点持有连接、成员零凭据（QQ 官方网关 shard 为"拆分"而非"复制"，同一 AppID 多连接无法收全量事件，v1 模式存在事件覆盖盲区）。升级用户参考《多服集群》指南重新部署，standalone 用户无感
+- 子插件 API 平滑扩展：`message.server.chat` 事件与 `ctx.cluster` 为新增能力，现有子插件零改动兼容
+- 测试基线 524 → **745 passed + 8 subtests**（53 个测试文件），CI 矩阵 Python 3.11/3.14
+
+### 移除
+
+- **AstrBot 适配器**（1.0.14 引入的 HTTP 模式）：与集群 v2 模型冲突且维护成本高，正式移除；用户请改用 OneBot v11 协议端或 QQ 官方机器人适配器
+- **v1 多服相关配置**：`whitelist.server_names`、`multi_server_all_reply`、适配器 sync 的 `prefix_server_name` / `ignore_user_ids`（集群 v2 由 `cluster.*` 段与跨服聊天统一承载；存量配置中的废弃键加载时自动剥除，不报错不重置）
+- **docs 中 v1 多服与 AstrBot 的全部表述**（历史 CHANGELOG 条目保留不动）
+
+### 修复
+
+- 集群握手锁定竞态（测试层）：锁定态网关立即 close 与客户端 hello send 的竞态使 `test_bruteforce_lockout` 偶发失败（约 5%），测试连接助手改为容错 send 异常、以回执断言
+- `Pillow.getdata()` 弃用告警（改用 `tobytes()`/`frombytes` 等价调用）
+- WebUI 批量 rpc 聚合等待窗口（`timeout + 2s`）内逐服回执聚合与超时回填的稳定性
+
+## [1.0.16] - 2026-11-28
+
+### 新增
+
+- **QQ 号绑定（QQ 官方机器人）**：开启 `whitelist.official_qq_bind_enable` 后，官方域支持「绑定 <QQ号> <玩家名>」双参数格式（5-11 位数字 + 空格 + 玩家名，玩家名可含空格）。默认仅机器人管理员可代绑（`official_qq_bind_require_admin: true`）；关闭后普通成员可自助绑定，但必须通过头像验证（需安装 Pillow）：比对消息事件 `author.avatar` 与 `https://q1.qlogo.cn/g?b=qq&nk={QQ号}&s=640` 的感知哈希距离（阈值 `qq_bind_avatar_threshold`，默认 6），QQ 号不存在（默认企鹅头像，sha256 精确识别）、头像不匹配、Pillow 缺失均拒绝并提示原因；同一 QQ 号官方域内唯一；`qq_bind_rate_limit` 限制同一 openid 10 分钟内验证次数（默认 0 = 不限）
+- **多服支持（v1）**：多个独立实例（独立 server 目录、独立 LumenBridge、独立 AppID）互通同一个群。顶层 `server_name` 标识本实例（留空 = 单服模式，行为与旧版完全一致）；`whitelist.server_names` 填全部服名；「绑定 [服名|all] 玩家名」按服路由（指定服名仅匹配实例执行，无选择器/all = 每实例各自执行）；全服回执默认每实例各回一条并带 `[服名]` 前缀，`multi_server_all_reply: false` 时仅 `server_names` 第一项对应实例回复、其余静默执行；适配器 sync 新增 `prefix_server_name`（转发消息加 `[服名]` 前缀，默认关）与 `ignore_user_ids`（过滤同群其他桥接 bot 的发言）
+- **管理员代解绑**：「解绑 <玩家名>」跨域按玩家名解绑、「解绑 @成员」按群成员解绑，可选服名选择器；无参数仍为本人解绑（行为不变）
+- **官方被动回复额度提升**：适配器新配置 `passive_group_max_seq`（默认 50）/ `passive_group_window`（默认 3540s），对齐官方 2026-11-17 新规（群聊 60 分钟 50 次，管理员身份）；非管理员身份官方仍限 5 次，超限由主动补发栈兜底
+- **单聊回复借道群凭据**：官方 2026-11-17 起群消息 msg_id 可跨用到单聊接口；被动凭据池记录作者 openid，单聊无凭据时自动借道该用户最近的群消息 msg_id
+- **@全体成员**：官方域 at 段 `qq=all` 映射官方 `<qqbot-at-everyone />` 文本链（要求机器人是群管理员且每群每天 1 次，失败由通用错误文案兜底）
+- **OneBot 元动作**：官方适配器实现 `get_status` / `get_version_info` / `can_send_image` / `can_send_record`（子插件能力探测不再落入 `__getattr__` 降级）
+- **事件载荷扩展**：官方域群/单聊消息 sender 附带 `openid`（用户级 id，跨群通用）、`avatar`（头像 URL）、`member_nickname`（群昵称），防冒验证与子插件可直接消费
+- **子插件查询 API**：`get_qq_number_by_pack`（按事件包发送者查 QQ 号，自动按域路由）、`get_xbox_by_qq_number`（QQ 号跨域查玩家名）、`get_openid_by_qq`（QQ 号查 openid）
+- **WebUI 白名单表**：新增「绑定 QQ 号」「验证方式」两列（官方域 QQ 号绑定时显示）
+
+### 变更
+
+- **「绑定白名单」改名「绑定」**：默认关键词改为 `绑定` / `解绑`（存量配置与用户输入的「绑定白名单」「解绑白名单」继续可用，长词优先匹配）；三语文案、WebUI 预设、文档同步更新
+- 官方被动回复窗口常量 `PASSIVE_WINDOW_GROUP` 4.5min→59min、`PASSIVE_MAX_SEQ_GROUP` 5→50（对齐官方新规；适配器配置可覆盖）
+
+### 修复
+
+- `_load` 白名单加载丢字段：旧版仅重建 `{qid, xbox}`，任何扩展字段落盘即丢；现白名单式透传 `qq/openid/verified/bound_at`，未知字段丢弃，旧数据零改动照常加载
+- QQ 号绑定验证器并发竞态：`verify_sync` 曾以全局变量交换注入测试桩，并发验证线程会互相覆盖；改为参数传递
+- 多服路由未生效：`绑定 <服名> <玩家名>` 仅剥掉服名选择器但未判断本实例是否为目标服，导致所有实例都执行绑定；现按 `_selector_targets_self` 门控，非目标实例静默忽略
+- 管理员代解绑无法触发：`解绑 <玩家名>` / `解绑 @成员` 因分发处要求整条消息等于关键词而无法进入解绑流程；现改为前缀匹配
+- `get_version_info` 元动作导入路径错误（`.._version` → `._version`），修复后正常返回插件版本 1.0.16
+
 ## [1.0.15] - 2026-10-30
 
 ### 新增

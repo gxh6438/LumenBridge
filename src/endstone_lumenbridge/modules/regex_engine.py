@@ -83,7 +83,7 @@ DEFAULT_RULES: list[dict[str, Any]] = [
         "conditions": [],
         "actions": [
             # replyAtText：先真实 @ 进群成员再发文本
-            {"type": "replyAtText", "params": " 欢迎新成员！发送 绑定白名单<你的游戏ID> 即可进服游玩"},
+            {"type": "replyAtText", "params": " 欢迎新成员！发送 绑定<你的游戏ID> 即可进服游玩"},
         ],
         "block": False,
     },
@@ -180,6 +180,10 @@ class RegexEngineModule:
             str(pack.get("time", "")),
         )
 
+    def _active_rules(self) -> list[dict[str, Any]]:
+        """当前生效规则（本地规则库）。"""
+        return list(self.rules)
+
     def _skip_duplicated(self, rule: dict[str, Any], fp: tuple[str, ...]) -> bool:
         """同一规则对同一指纹在窗口内重复触发时返回 True（跳过动作执行）。"""
         key = (str(rule.get("id", "")),) + fp
@@ -203,28 +207,38 @@ class RegexEngineModule:
         temp.replace(self.path)
 
     def _load_rules(self) -> list[dict[str, Any]]:
-        if self.path.is_file():
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                if isinstance(data, list):
-                    # 过滤非 dict 元素，防热路径 rule.get() 抛 AttributeError
-                    cleaned = [r for r in data if isinstance(r, dict)]
-                    if len(cleaned) != len(data):
-                        self.logger.warning(_t("regex_engine.log.rules_invalid_entries"))
-                    migrated = self._migrate_legacy_welcome(cleaned)
-                    if migrated is not cleaned:
-                        self._write_rules_atomic(migrated)
-                        self.logger.info(_t("regex_engine.log.welcome_upgraded"))
-                    return migrated
-            except (json.JSONDecodeError, UnicodeDecodeError, OSError):
-                # 损坏时先备份 .corrupt 再回退默认，避免用户规则被覆写丢失
-                try:
-                    shutil.copy2(self.path, self.path.with_name(self.path.name + ".corrupt"))
-                except OSError:
-                    pass
-                self.logger.error(_t("regex_engine.log.rules_parse_failed"))
+        """加载本地 rules.json：不存在 / 损坏时重建默认规则（1.0.x 行为）。"""
+        rules = self._load_rules_file(self.path)
+        if rules is not None:
+            migrated = self._migrate_legacy_welcome(rules)
+            if migrated is not rules:
+                self._write_rules_atomic(migrated)
+                self.logger.info(_t("regex_engine.log.welcome_upgraded"))
+            return migrated
         self._write_rules_atomic(DEFAULT_RULES)
         return json.loads(json.dumps(DEFAULT_RULES))
+
+    def _load_rules_file(self, path: Path) -> "list[dict[str, Any]] | None":
+        """从 JSON 文件读取规则列表；不存在 / 损坏（备份 .corrupt）返回 None。"""
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            # 损坏时先备份 .corrupt，避免用户规则被覆写丢失
+            try:
+                shutil.copy2(path, path.with_name(path.name + ".corrupt"))
+            except OSError:
+                pass
+            self.logger.error(_t("regex_engine.log.rules_parse_failed"))
+            return None
+        if not isinstance(data, list):
+            return None
+        # 过滤非 dict 元素，防热路径 rule.get() 抛 AttributeError
+        cleaned = [r for r in data if isinstance(r, dict)]
+        if len(cleaned) != len(data):
+            self.logger.warning(_t("regex_engine.log.rules_invalid_entries"))
+        return cleaned
 
     @staticmethod
     def _migrate_legacy_welcome(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -252,7 +266,7 @@ class RegexEngineModule:
             cache.clear()
 
     def reload_rules(self) -> int:
-        """重载规则库，返回规则数量"""
+        """重载规则库，返回本地规则数量"""
         self.rules = self._load_rules()
         self._clear_pattern_cache()
         return len(self.rules)
@@ -340,7 +354,9 @@ class RegexEngineModule:
         text = msg_text[:_MAX_MATCH_TEXT_LEN]
         results: list[dict[str, Any]] = []
         blocked_after = False
-        for rule in self.rules:
+        # 冲突语义（roadmap 冻结）：本地规则先执行、block 短路优先；
+        # global 规则作为兜底追加执行（block break 时 global 自然短路）
+        for rule in self._active_rules():
             if not rule.get("enabled") or rule.get("triggerType") != "message":
                 continue
             pattern = (rule.get("pattern") or "").strip()
@@ -526,8 +542,12 @@ class RegexEngineModule:
 
             if field == "userRole":
                 roles = [(pack.get("sender") or {}).get("role") or "member"]
-                # 宽松字符串比较：兼容 QQ 官方域的 openid 管理员
-                if str(pack.get("user_id", "")) in self.plugin.config_manager.admin_keys:
+                # 宽松字符串比较：兼容 QQ 官方域的 openid 管理员；
+                # 集群成员侧管理员由主服扇出时标注（_lumen_admin），本地表在成员上不可用
+                is_admin = str(pack.get("user_id", "")) in self.plugin.config_manager.admin_keys or (
+                    pack.get("_lumen_cluster") and pack.get("_lumen_admin")
+                )
+                if is_admin:
                     roles.append("admin")
                     # 后台管理员额外获得 lumenadmin 专属角色（区别于群管理员）
                     roles.append("lumenadmin")
@@ -675,7 +695,7 @@ class RegexEngineModule:
         return key or str(message)
 
     def _run_command_capture(self, cmd: str) -> str:
-        """在游戏主线程执行命令，捕获并翻译命令输出。"""
+        """在游戏主线程执行命令，捕获并翻译命令输出（线程安全，任意线程可调）。"""
         cmd = cmd.strip().lstrip("/")
         if not cmd:
             return _t("regex_engine.reply.empty_command")
@@ -747,6 +767,10 @@ class RegexEngineModule:
             return clean_outputs
         return _t("regex_engine.reply.exec_success") if result.get("success") else _t("regex_engine.reply.exec_failed")
 
+    def run_command_capture(self, cmd: str) -> str:
+        """公开入口：集群 exec 通道复用的命令执行（绑定 /关服等路由命令）。"""
+        return self._run_command_capture(cmd)
+
     @staticmethod
     def _rebuild_raw_message(message: Any) -> str:
         if isinstance(message, list):
@@ -755,6 +779,10 @@ class RegexEngineModule:
 
     def _on_group_message(self, pack: dict[str, Any], _reply: Any) -> None:
         if not self.conf.get("enable", True):
+            return
+        # 集群管理命令已被 admin_command 认领（如 /执行 <服名> xxx）：跳过，
+        # 防止同一条消息再被本地规则二次执行（认领标记随扇出包同步给成员）
+        if str(pack.get("_lumen_cluster_claim") or ""):
             return
 
         msg_text = self._rebuild_raw_message(pack.get("message", pack.get("raw_message", "")))
@@ -769,7 +797,9 @@ class RegexEngineModule:
         if self.conf.get("only_on_main", True) and not self.plugin.group_allowed(pack):
             return
 
-        for rule in self.rules:
+        # 冲突语义（roadmap 冻结）：本地规则先执行、block 短路优先；
+        # global 规则作为兜底追加执行（block break 时 global 自然短路）
+        for rule in self._active_rules():
             if not rule.get("enabled") or rule.get("triggerType") != "message":
                 continue
             try:
@@ -813,7 +843,8 @@ class RegexEngineModule:
                 },
             }
 
-        for rule in self.rules:
+        # 事件规则同样本地优先 + global 兜底追加（block 短路优先）
+        for rule in self._active_rules():
             if (
                 not rule.get("enabled")
                 or rule.get("triggerType") != "event"

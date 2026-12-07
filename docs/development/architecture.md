@@ -34,16 +34,24 @@
 | [modules/](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/modules/) | 七个功能模块（见下文） |
 | [subplugin/](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/subplugin/) | 子插件加载器、Context API、依赖检查 |
 | [webui/](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/webui/) | 纯标准库 Web 管理面板 |
-| [marketplace.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/marketplace.py) | 插件市场与更新客户端 |
-| [pip_manager.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/pip_manager.py) | pip 依赖隔离与受保护包机制 |
-| [vendor.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/vendor.py) | 内置 vendored 依赖装载（websockets） |
+| [ecosystem/](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/ecosystem/) | 依赖与分发生态（见下文） |
+
+## 依赖与分发生态（ecosystem/）
+
+获取代码的三条通道，彼此共享串行锁防并发写坏 site-packages：
+
+| 文件 | 职责 |
+|------|------|
+| [marketplace.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/ecosystem/marketplace.py) | 插件市场与更新客户端（下载 + SHA-256 校验 + 递归依赖） |
+| [pip_manager.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/ecosystem/pip_manager.py) | pip 依赖隔离与受保护包机制（防选项注入 / VCS 投毒） |
+| [vendor.py](https://github.com/gxh6438/LumenBridge/blob/main/src/endstone_lumenbridge/ecosystem/vendor.py) | 内置 vendored 依赖装载（websockets，磁盘合格版本优先、内嵌兜底） |
 
 ## OneBot 适配器体系
 
 ```
 onebot/
 ├── hub.py                 # AdapterHub：多适配器门面（统一收发入口）
-├── adapter.py             # OneBotAdapter：WS 正向/反向适配器（个人号域/AstrBot 共用）
+├── adapter.py             # OneBotAdapter：WS 正向/反向适配器（个人号域）
 ├── dispatcher.py          # 事件分发：原始上报 → 事件包 → 总线
 ├── message.py             # OneBot 消息段构造器（at/image/text…）
 ├── packets.py             # 动作包构造器（send_group_msg / set_group_ban…）
@@ -120,8 +128,7 @@ plugins/lumenbridge/
 ├── config.json                  # 主配置
 ├── connections/                 # 适配器卡片（按类型分文件）
 │   ├── websocket.json
-│   ├── qqofficial.json
-│   └── astrbot.json
+│   └── qqofficial.json
 ├── plugins/<name>/              # 子插件目录（main.py + lumen.json）
 ├── data/
 │   ├── rules.json               # 正则规则

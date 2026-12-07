@@ -62,6 +62,7 @@ export default defineConfig({
             { text: '游戏内命令', link: '/guide/commands' },
             { text: '正则触发引擎', link: '/guide/regex-engine' },
             { text: '插件市场与更新', link: '/guide/marketplace' },
+            { text: '多服集群', link: '/guide/cluster' },
             { text: '常见问题', link: '/guide/faq' },
             { text: '用户使用条例与免责声明', link: '/guide/terms' },
           ],

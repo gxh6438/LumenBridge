@@ -90,7 +90,19 @@ Lumenbridge/
 
 ## tests/
 
-pytest 套件，按主题拆分（`test_onebot_*`、`test_subplugin_*`、`test_webui*`、`test_qqofficial*` 等；禁止版本号命名，见 [测试指南](testing.md)）。运行方式与编写约定见 [测试指南](testing.md)。
+pytest 套件，按主题分子目录（`tests/conftest.py` 为根 conftest，注入 src 路径与最小 endstone stub，对全部子目录生效）：
+
+| 子目录 | 主题 |
+|--------|------|
+| `tests/cluster/` | 集群协议 / 网关 / 成员 / RPC / 命令路由 / 跨服聊天 / 双面板 WebUI 契约 |
+| `tests/webui/` | WebUI HTTP / 持久化 / 设计契约 / 子插件 API / 重载广播 / 密码命令 |
+| `tests/onebot/` | OneBot v11 适配器 / 事件分发 / QQ 官方协议与静默日志 |
+| `tests/subplugin/` | 子插件加载 / 热重载 / 依赖 / OS 级加载 |
+| `tests/qq_bind/` | QQ↔Xbox 绑定全流程 / 验证 / 群绑定 / 进服申请 |
+| `tests/core/` | 配置 / pip / 正则与存储 / 规则测试器 / 吸收 / 去重 / 迁移 / i18n |
+| `tests/system/` | 集成 / 安全 / 市场与更新 / 文档对齐 / 回归 |
+
+编写约定见 [测试指南](testing.md)（禁止版本号命名）。
 
 ## scripts/
 
